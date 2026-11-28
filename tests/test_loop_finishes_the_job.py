@@ -174,5 +174,97 @@ class FinishTheJobTests(unittest.TestCase):
         self.assertLess(size // 3, 8192, "request plus results must fit the context window")
 
 
+def registry_with(search, captured):
+    """web_search with a custom behavior, plus a write_file that can generate its own content."""
+    reg = ToolRegistry()
+    reg.register("web_search", "Search the web.", search, capability="web",
+                 input_schema={"type": "object", "properties": {"query": {"type": "string"}}})
+
+    def prepare_write(arguments, context):
+        arguments = dict(arguments)
+        if not arguments.get("content"):
+            arguments["content"] = "# Generated\n\n" + context.get("tool_history", "")
+        return arguments
+
+    def write(payload):
+        captured["written"] = json.loads(payload)
+        return "FILE_CREATED"
+
+    reg.register("write_file", "Write a file.", write, capability="pc", prepare_input=prepare_write,
+                 input_schema={"type": "object", "required": ["path", "content"],
+                               "properties": {"path": {"type": "string"}, "content": {"type": "string"}}})
+    return reg
+
+
+class SearchForeverTests(unittest.TestCase):
+    """'It just searches the web forever': a reworded query every round."""
+
+    def queries(self, count):
+        return [{"content": "", "tool_calls": [call("web_search", query=f"best local ai models v{i}")]}
+                for i in range(count)]
+
+    def test_after_enough_searches_only_the_writer_is_offered(self):
+        captured = {}
+        brain = ScriptedBrain(self.queries(2) + [
+            {"content": "", "tool_calls": [call("write_file", path="README.md", content="# Research")]},
+            {"content": "Done.", "tool_calls": []},
+        ])
+        reg = registry_with(lambda payload: SEARCH_RESULT, captured)
+        loop = ToolCallingLoop(brain, reg, Verifier(), {"web_search", "write_file"})
+        self.assertEqual(loop.run(REQUEST, system_prompt="s"), "Done.")
+        offered = [tools for _, tools in brain.seen]
+        self.assertIn("web_search", offered[1])          # one more search is still allowed
+        self.assertEqual(offered[2], ["write_file"])     # then the research is declared finished
+        self.assertEqual(captured["written"]["path"], "README.md")
+
+    def test_a_model_that_ignores_the_tool_list_is_stopped_and_the_file_still_gets_written(self):
+        captured = {}
+        # Never writes, keeps searching with new queries no matter what it is offered.
+        brain = ScriptedBrain(self.queries(14) + [{"content": "Summary of findings.", "tool_calls": []}] * 4)
+        executed = []
+        reg = registry_with(lambda payload: executed.append(payload) or SEARCH_RESULT, captured)
+        loop = ToolCallingLoop(brain, reg, Verifier(), {"web_search", "write_file"}, max_rounds=30)
+        answer = loop.run(REQUEST, system_prompt="s")
+        self.assertLessEqual(len(executed), ToolCallingLoop.ENOUGH_SEARCHES)   # searches stopped
+        self.assertEqual(captured["written"]["path"], "README.md")             # file exists anyway
+        self.assertIn("Qwen3 is a strong local model", captured["written"]["content"])
+        self.assertIn("I wrote README.md myself", answer)
+        self.assertNotIn("not complete", answer)
+
+    def test_a_search_tool_that_keeps_failing_is_given_up_on(self):
+        captured = {}
+        brain = ScriptedBrain(self.queries(3) + [
+            {"content": "", "tool_calls": [call("write_file", path="README.md", content="# From my own knowledge")]},
+            {"content": "I wrote the README.", "tool_calls": []},
+        ])
+        reg = registry_with(lambda payload: "ERROR search provider unreachable", captured)
+        loop = ToolCallingLoop(brain, reg, Verifier(), {"web_search", "write_file"})
+        answer = loop.run(REQUEST, system_prompt="s")
+        self.assertEqual(brain.seen[3][1], ["write_file"])     # search is unavailable after 3 failures
+        self.assertEqual(captured["written"]["content"], "# From my own knowledge")
+        self.assertIn("web_search failed repeatedly", answer)   # and the user is told
+        self.assertNotIn("not complete", answer)
+
+    def test_search_cap_applies_even_without_a_file_goal(self):
+        executed = []
+        reg = registry_with(lambda payload: executed.append(1) or SEARCH_RESULT, {})
+        # 5 real searches + 2 blocked rounds, then the loop stops offering tools and asks for words.
+        brain = ScriptedBrain(self.queries(7) + [{"content": "Here is what I found.", "tool_calls": []}])
+        loop = ToolCallingLoop(brain, reg, Verifier(), {"web_search", "write_file"}, max_rounds=30)
+        answer = loop.run("search the web about local ai models", system_prompt="s")
+        self.assertLessEqual(len(executed), ToolCallingLoop.TOOL_CALL_LIMITS["web_search"])
+        self.assertEqual(brain.seen[-1][1], [])        # the summary turn offered no tools
+        self.assertIn("Here is what I found.", answer)
+
+    def test_stubborn_model_at_the_limit_still_gets_the_latest_results(self):
+        executed = []
+        reg = registry_with(lambda payload: executed.append(1) or SEARCH_RESULT, {})
+        brain = ScriptedBrain(self.queries(20))   # never produces any text
+        loop = ToolCallingLoop(brain, reg, Verifier(), {"web_search", "write_file"}, max_rounds=30)
+        answer = loop.run("search the web about local ai models", system_prompt="s")
+        self.assertIn("tool-call limit", answer)
+        self.assertIn("Qwen3 is a strong local model", answer)
+
+
 if __name__ == "__main__":
     unittest.main()

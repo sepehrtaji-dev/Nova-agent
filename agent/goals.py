@@ -31,6 +31,9 @@ class Goal:
         self.tools = frozenset(tools)
         self.hint = hint
         self.satisfied = False
+        # Set when every tool that could satisfy the goal is unavailable, so the
+        # rest of the request can still be finished and the gap reported.
+        self.waived = False
 
 
 def infer_goals(message, allowed_tools):
@@ -55,7 +58,7 @@ def infer_goals(message, allowed_tools):
 
 
 def unmet_goals(goals):
-    return [goal for goal in goals or [] if not goal.satisfied]
+    return [goal for goal in goals or [] if not goal.satisfied and not goal.waived]
 
 
 def record_goal_result(goals, tool_name):
@@ -74,3 +77,11 @@ def goal_tools(goals):
     for goal in goals or []:
         tools |= set(goal.tools)
     return tools
+
+
+def waive_unavailable(goals, unavailable_tools):
+    """Waive goals that can no longer be met because their tools keep failing."""
+    unavailable = set(unavailable_tools or ())
+    for goal in goals or []:
+        if not goal.satisfied and goal.tools and goal.tools <= unavailable:
+            goal.waived = True

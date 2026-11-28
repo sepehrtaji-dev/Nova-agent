@@ -6,12 +6,15 @@ and results are returned as tool messages. The model chooses the next step.
 from __future__ import annotations
 
 import json
+import re
 
 from agent.activity import THINKING_ACTIVITY, format_activity
 from agent.cancellation import raise_if_cancelled
 from tools.task_plan import normalize_plan, open_steps
 from agent.context_budget import compact_definitions, estimate_tokens, fit_messages
-from agent.goals import describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals
+from agent.goals import (
+    describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals, waive_unavailable,
+)
 
 
 # Failures that retrying cannot fix (the session simply does not allow the tool).
@@ -25,6 +28,21 @@ _PERMANENT_FAILURES = (
 def _is_permanent_failure(result):
     error = str(result.get("error") or "") if isinstance(result, dict) else ""
     return any(marker in error for marker in _PERMANENT_FAILURES)
+
+
+_FILE_NAME = re.compile(
+    r"\b([\w\-]+\.(?:md|txt|json|csv|html?|py|js|ts|ya?ml|toml|ini|cfg|log|c|cpp|h|java|rs|go|sh))\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_output_path(request):
+    """File name the user asked for, else a sensible default."""
+    text = str(request or "")
+    named = _FILE_NAME.search(text)
+    if named:
+        return named.group(1)
+    return "README.md" if re.search(r"read\s?me", text, re.IGNORECASE) else "notes.md"
 
 
 class ToolLoopError(RuntimeError):
@@ -83,6 +101,14 @@ class ToolCallingLoop:
     # Above this share of the window, tool descriptions are shortened.
     COMPACT_DEFINITIONS_SHARE = 0.35
     LEDGER_CHARS = 12000
+    # Per-turn budgets by tool. A model can keep a search going forever by
+    # rewording the query each time, which no exact-repeat check catches.
+    TOOL_CALL_LIMITS = {"web_search": 5}
+    # Successful searches after which research counts as done and the loop
+    # offers only the tools that finish the rest of the request.
+    ENOUGH_SEARCHES = 2
+    # A tool that failed this many times in one turn is treated as unavailable.
+    MAX_TOOL_FAILURES = 3
 
     def __init__(
         self,
@@ -120,6 +146,7 @@ class ToolCallingLoop:
         self._plan_steps = []
         self._thought_seen = False
         self._goals = []
+        self._unavailable = set()
         self.context_window_tokens = context_window_tokens
 
     def _check_cancelled(self):
@@ -334,6 +361,37 @@ class ToolCallingLoop:
             + "; ".join(todo) + ". Continue with the next tool call; do not stop yet."
         )
 
+    def _call_context(self, user_message, messages):
+        return {
+            "message": user_message,
+            **(self.prepare_context if isinstance(self.prepare_context, dict) else {}),
+            "tool_history": self._tool_ledger(messages),
+            "status": self._status,
+        }
+
+    def _finish_file_goal(self, user_message, messages):
+        """Last resort: write the requested file ourselves.
+
+        A weak model can keep talking instead of calling write_file. write_file
+        already knows how to generate its own content from the tool ledger when
+        'content' is omitted, so the loop makes that call itself rather than
+        return research without the file the user asked for.
+        """
+        goal = next((g for g in unmet_goals(self._goals) if g.key == "file"), None)
+        if (
+            goal is None
+            or "write_file" not in self.allowed_tools
+            or "write_file" in self._unavailable
+        ):
+            return ""
+        path = _infer_output_path(user_message)
+        self._status("Writing the requested file...")
+        result = self._execute_call("write_file", {"path": path}, self._call_context(user_message, messages))
+        if not result.get("ok") or result.get("verification") == "failed":
+            return ""
+        record_goal_result(self._goals, "write_file")
+        return f"I wrote {path} myself because the model did not call the write tool."
+
     def _record_plan(self, output):
         """Remember the model's task checklist and publish it to the UI."""
         try:
@@ -409,6 +467,9 @@ class ToolCallingLoop:
         call_counts = {}
         failure_counts = {}
         blocked_rounds = 0
+        tool_counts = {}
+        tool_failures = {}
+        self._unavailable = set()
         self._plan_steps = []
         self._thought_seen = False
         for round_index in range(self.max_rounds):
@@ -416,7 +477,10 @@ class ToolCallingLoop:
             self._status(THINKING_ACTIVITY)
             turn_definitions = definitions
             if focus_tools:
-                narrowed = [d for d in definitions if d.get("function", {}).get("name") in focus_tools]
+                narrowed = [
+                    d for d in definitions
+                    if d.get("function", {}).get("name") in focus_tools
+                ]
                 turn_definitions = narrowed or definitions
             response = self._generate_turn(fitted(), turn_definitions, system_prompt)
             self._check_cancelled()
@@ -467,9 +531,20 @@ class ToolCallingLoop:
                         ).replace("  ", " ")})
                         continue
                     if missing:
+                        finished = self._finish_file_goal(user_message, messages)
+                        if finished:
+                            answer += "\n\n" + finished
+                            missing = unmet_goals(self._goals)
+                    if missing:
                         # Never let the user believe unfinished work is done.
                         answer += (
                             "\n\nNote: this is not complete. " + describe_unmet(missing).capitalize() + "."
+                        )
+                    if self._unavailable:
+                        answer += (
+                            "\n\nNote: " + ", ".join(sorted(self._unavailable))
+                            + " failed repeatedly and could not be used, so this may not "
+                            "include fresh information."
                         )
                     return answer
                 raise ToolLoopError("The model returned neither a final answer nor a tool call.")
@@ -501,6 +576,7 @@ class ToolCallingLoop:
 
             round_failures = []
             stalled_nudges = 0  # the model is acting again, not just answering
+            active_focus = focus_tools
             focus_tools = None
             blocked_this_round = 0
             dropped = len(raw_calls) - len(parsed_calls)
@@ -512,7 +588,23 @@ class ToolCallingLoop:
                         call_key = (name, json.dumps(arguments, sort_keys=True, default=str))
                     except (TypeError, ValueError):
                         call_key = None
-                    if call_key is not None:
+                    limit = self.TOOL_CALL_LIMITS.get(name)
+                    if active_focus and name not in active_focus and name != "update_plan":
+                        repeat_block = (
+                            f"'{name}' is not available right now: the information gathering is "
+                            f"complete. Use {', '.join(sorted(active_focus))} to finish the request."
+                        )
+                    elif limit and tool_counts.get(name, 0) >= limit:
+                        repeat_block = (
+                            f"You already used '{name}' {tool_counts[name]} times this turn, which "
+                            "is enough. Work with the results you have."
+                        )
+                    elif tool_failures.get(name, 0) >= self.MAX_TOOL_FAILURES:
+                        repeat_block = (
+                            f"'{name}' failed {tool_failures[name]} times this turn and is "
+                            "unavailable. Continue without it and say plainly what could not be done."
+                        )
+                    elif call_key is not None:
                         if call_counts.get(call_key, 0) >= self.MAX_IDENTICAL_CALLS:
                             repeat_block = (
                                 f"You already made this exact '{name}' call "
@@ -538,19 +630,19 @@ class ToolCallingLoop:
                     if call_key is not None:
                         call_counts[call_key] = call_counts.get(call_key, 0) + 1
                     result = self._execute_call(
-                        name,
-                        arguments,
-                        {
-                            "message": user_message,
-                            **(self.prepare_context if isinstance(self.prepare_context, dict) else {}),
-                            "tool_history": self._tool_ledger(messages),
-                            "status": self._status,
-                        },
+                        name, arguments, self._call_context(user_message, messages),
                     )
 
                 if name == "update_plan" and result.get("ok"):
                     self._record_plan(result.get("output"))
                 failed_call = not result.get("ok") or result.get("verification") == "failed"
+                if not repeat_block and not parse_error:
+                    tool_counts[name] = tool_counts.get(name, 0) + 1
+                if failed_call and not repeat_block and not parse_error:
+                    tool_failures[name] = tool_failures.get(name, 0) + 1
+                    if tool_failures[name] >= self.MAX_TOOL_FAILURES:
+                        self._unavailable.add(name)
+                        waive_unavailable(self._goals, self._unavailable)
                 if failed_call and call_key is not None and not repeat_block:
                     failure_counts[call_key] = failure_counts.get(call_key, 0) + 1
                 if (
@@ -580,6 +672,21 @@ class ToolCallingLoop:
                 })
                 self._status(THINKING_ACTIVITY)
 
+            # Enough research, or a tool that is spent or unavailable: stop offering
+            # it and put only the tools that finish the request in front of the model.
+            missing_goals = unmet_goals(self._goals)
+            if missing_goals:
+                spent = set(self._unavailable)
+                spent |= {n for n, cap in self.TOOL_CALL_LIMITS.items() if tool_counts.get(n, 0) >= cap}
+                if (
+                    tool_counts.get("web_search", 0) >= self.ENOUGH_SEARCHES
+                    and any(g.key == "research" and g.satisfied for g in self._goals)
+                ):
+                    spent.add("web_search")
+                candidates = goal_tools(missing_goals) - spent
+                if spent and candidates:
+                    focus_tools = candidates
+
             if blocked_this_round and blocked_this_round == len(parsed_calls):
                 blocked_rounds += 1
                 if blocked_rounds >= self.MAX_BLOCKED_ROUNDS:
@@ -597,9 +704,30 @@ class ToolCallingLoop:
                 "unverified work succeeded."
             ),
         })
-        final = self._generate_turn(fitted(), definitions, system_prompt)
-        if isinstance(final, dict) and not final.get("tool_calls"):
-            text = final.get("content")
-            if isinstance(text, str) and text.strip():
-                return text.strip()
-        return "I reached the tool-call limit before completing the request. Some actions may have completed; please review the verified results before continuing."
+        try:
+            # No tools on offer: the model has to answer in words.
+            final = self._generate_turn(fitted(), [], system_prompt)
+        except Exception:
+            self._check_cancelled()
+            # Some hosted APIs reject an empty tool list when the history
+            # contains tool calls; fall back to the normal list.
+            final = self._generate_turn(fitted(), definitions, system_prompt)
+        text = ""
+        if isinstance(final, dict):
+            candidate = final.get("content")
+            if isinstance(candidate, str) and candidate.strip():
+                text = candidate.strip()
+        if not text:
+            text = (
+                "I reached the tool-call limit before completing the request. Some actions may "
+                "have completed; please review the verified results before continuing."
+            )
+            latest = self._tool_ledger(messages)
+            if latest:
+                text += "\n\nLatest tool results:\n\n" + latest[-1500:]
+        finished = self._finish_file_goal(user_message, messages)
+        if finished:
+            text += "\n\n" + finished
+        elif unmet_goals(self._goals):
+            text += "\n\nNote: this is not complete. " + describe_unmet(unmet_goals(self._goals)).capitalize() + "."
+        return text
