@@ -179,5 +179,28 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertIn("STATUS: SUCCESS", result)
 
 
+    def test_windows_drive_path_is_rejected_as_non_relative_on_posix(self):
+        # ntpath.isabs must be consulted even when Nova runs on POSIX; model
+        # supplied Windows paths must not bypass the workspace boundary.
+        with self.assertRaisesRegex(ValueError, "must be relative"):
+            self.tool._get_cwd("projects", r"C:\Windows\System32")
+
+    def test_symlinked_working_directory_cannot_escape_workspace(self):
+        import os
+        import tempfile
+
+        if os.name == "nt":
+            self.skipTest("Symlink creation may require elevated Windows privileges")
+        with tempfile.TemporaryDirectory() as outside:
+            link = os.path.join(self.tool.projects_path, "outside-workspace-link")
+            try:
+                os.symlink(outside, link)
+                with self.assertRaisesRegex(ValueError, "cannot escape"):
+                    self.tool._get_cwd("projects", "outside-workspace-link")
+            finally:
+                if os.path.lexists(link):
+                    os.unlink(link)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -263,10 +263,26 @@ class ToolCallingLoop:
         try:
             result = self.tools.execute(name, encoded)
         except Exception as exc:
-            result = f"TOOL_EXECUTION_EXCEPTION: {type(exc).__name__}: {exc}"
+            # Execution exceptions are failures, not tool output. Returning
+            # ok=True here let downstream code mistake a thrown exception for
+            # a successfully executed tool (and even let a permissive verifier
+            # confirm the exception text).
+            self._status(f"Tool failed: {name}")
+            self._check_cancelled()
+            return {
+                "ok": False,
+                "error": f"Tool execution failed: {type(exc).__name__}: {exc}",
+            }
         self._check_cancelled()
         if not isinstance(result, str):
             result = str(result)
+
+        # ToolRegistry converts callable exceptions into a stable error string.
+        # Treat that sentinel as a failed execution before verification: a
+        # verifier must never be able to "confirm" an exception message.
+        if result.startswith("Tool execution error:"):
+            self._status(f"Tool failed: {name}")
+            return {"ok": False, "error": result}
 
         verification = None
         try:
@@ -709,7 +725,11 @@ class ToolCallingLoop:
                     detail = result.get("error") or result.get("verification_message") or "failed"
                     round_failures.append(f"{name}: {str(detail)[:160]}")
                 if not failed_call and not repeat_block:
-                    record_goal_result(self._goals, name)
+                    # Deliverable goals (research/files) are complete only when
+                    # the verifier has confirmed the result. An executed but
+                    # unverifiable call must not silently satisfy the user's goal.
+                    if result.get("verification") == "confirmed":
+                        record_goal_result(self._goals, name)
                     self._advance_plan_after_tool(name, result)
                 if call_number == len(parsed_calls) - 1:
                     reminder = self._reminder(user_message)
