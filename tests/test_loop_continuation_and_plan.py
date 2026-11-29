@@ -248,5 +248,45 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(tools.exists("update_plan"))
 
 
+class AutomaticPlanProgressTests(unittest.TestCase):
+    def test_verified_tool_result_ticks_matching_step(self):
+        from agent.tool_loop import ToolCallingLoop
+        events = []
+        loop = ToolCallingLoop.__new__(ToolCallingLoop)
+        loop._plan_steps = [
+            {"description": "Run the test suite", "status": "pending"},
+            {"description": "Write the README", "status": "pending"},
+        ]
+        loop.status = events.append
+        loop._advance_plan_after_tool("terminal", {"ok": True, "verification": "confirmed"})
+        self.assertEqual(loop._plan_steps[0]["status"], "completed")
+        self.assertEqual(loop._plan_steps[1]["status"], "pending")
+        self.assertTrue(events[-1].startswith("TASK_PLAN:"))
+
+    def test_unverified_or_failed_result_never_ticks_a_step(self):
+        from agent.tool_loop import ToolCallingLoop
+        loop = ToolCallingLoop.__new__(ToolCallingLoop)
+        loop._plan_steps = [{"description": "Write the README", "status": "pending"}]
+        loop.status = lambda _message: None
+        loop._advance_plan_after_tool("write_file", {"ok": True, "verification": "unverifiable"})
+        loop._advance_plan_after_tool("write_file", {"ok": False, "verification": "failed"})
+        self.assertEqual(loop._plan_steps[0]["status"], "pending")
+
+    def test_run_state_reports_only_verified_complete_plans_as_done(self):
+        from agent.tool_loop import ToolCallingLoop
+        loop = ToolCallingLoop.__new__(ToolCallingLoop)
+        loop._plan_steps = [{"description": "Write the README", "status": "completed"}]
+        loop._goals = []
+        loop._unavailable = set()
+        loop.status = lambda _message: None
+        answer = loop._store_run_state("write README", "Done.")
+        self.assertEqual(answer, "Done.")
+        self.assertTrue(loop.last_run_state["completed"])
+        loop._plan_steps[0]["status"] = "failed"
+        answer = loop._store_run_state("write README", "Partial.")
+        self.assertFalse(loop.last_run_state["completed"])
+        self.assertEqual(loop.last_run_state["failed_steps"], ["Write the README"])
+
+
 if __name__ == "__main__":
     unittest.main()

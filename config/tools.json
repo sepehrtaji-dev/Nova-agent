@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "web_search",
-      "description": "Search the public web and return real titles, URLs, and snippets from a live query. Use this whenever the answer depends on current, live, or post-training-cutoff information: news, prices, weather, release dates, product rankings, sports results, or any specific real-world fact you cannot verify from memory. Pass a short keyword query, not a full sentence. Do not use it for explanations, arithmetic, or code you can write yourself. Results may fail to arrive; never invent results if this tool reports an error.",
+      "description": "Search the public web for sourced current information. Use web_fetch to open relevant public result pages. Never invent results.",
       "module": "tools.web",
       "class": "WebSearchTool",
       "method": "run",
@@ -24,6 +24,30 @@
         "additionalProperties": false
       },
       "verifier_method": "_verify_web_search"
+    },
+    {
+      "name": "web_fetch",
+      "description": "Fetch readable content from public HTTP/HTTPS pages with DNS-pinned public-destination validation, safe redirects, browser-style request headers, and structured HTML extraction for headings, paragraphs, lists, tables, and links. Static HTML only; sites requiring client-side JavaScript may remain inaccessible. Never fetch private/local URLs.",
+      "module": "tools.web",
+      "class": "WebSearchTool",
+      "method": "fetch",
+      "capability": "web",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "verifier_method": "_verify_web_fetch"
     },
     {
       "name": "write_file",
@@ -219,7 +243,7 @@
     },
     {
       "name": "terminal",
-      "description": "Run one non-interactive PROGRAM (an executable on PATH) and return its exit code, stdout, and stderr. Pass the program name followed by its arguments, with no pipes, redirects, or chaining. This tool is NOT for creating, reading, writing, listing, or editing files: use write_file, read_file, or list_files for those. Never pass another tool's name as the command. Shells and inline interpreter code (such as python -c) are refused. Examples that work: 'git status', 'python -m unittest discover', 'pip list'.",
+      "description": "Run one executable and report exit code/stdout/stderr. For code edits, write/update tests and run via python -m pytest -q or python -m unittest discover. Select project folder using relative working_directory. No shell operators, shells, or inline interpreter code. Use file tools for file operations.",
       "module": "tools.terminal",
       "class": "TerminalTool",
       "method": "run",
@@ -247,6 +271,11 @@
           "input": {
             "type": "string",
             "description": "Optional text piped to the program's stdin."
+          },
+          "working_directory": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Relative subfolder under location, e.g. project/tests; cannot escape workspace."
           }
         }
       }
@@ -444,7 +473,9 @@
       "enabled": true,
       "input_schema": {
         "type": "object",
-        "required": ["task"],
+        "required": [
+          "task"
+        ],
         "properties": {
           "task": {
             "type": "string",

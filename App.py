@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -63,13 +64,13 @@ from agent.cancellation import GenerationCancelled
 from utils.math_parser import format_response_math
 from storage.chat_store import ChatStore
 
-BG_MAIN = "#0b0f14"
-BG_PANEL = "#111821"
-BG_INPUT = "#17212c"
-BORDER = "#263342"
+BG_MAIN = "#090713"
+BG_PANEL = "#110d20"
+BG_INPUT = "#1a1430"
+BORDER = "#35264f"
 TEXT = "#e6edf3"
-TEXT_MUTED = "#9aa9b8"
-ACCENT = "#82aaff"
+TEXT_MUTED = "#a99dbb"
+ACCENT = "#b58cff"
 
 EFFORT_LEVELS = ("off", "low", "medium", "high", "max", "novacode")
 EFFORT_LABELS = ("Off", "Low", "Medium", "High", "Max", "NovaCode")
@@ -238,33 +239,47 @@ class CodeBlock(QFrame):
     def __init__(self, code, language="", parent=None):
         super().__init__(parent)
         self.setObjectName("codeBlock")
-        self.setStyleSheet(f"QFrame#codeBlock {{ background: {BG_MAIN}; border: 1px solid {BORDER}; border-radius: 6px; }}")
+        self.setStyleSheet(
+            f"QFrame#codeBlock {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 11px; }}"
+        )
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        if language:
-            label = QLabel(language)
-            label.setStyleSheet(f"background: {BG_INPUT}; color: {TEXT_MUTED}; border: none; border-bottom: 1px solid {BORDER}; border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 6px 12px; font-size: 11px; font-weight: 600;")
-            outer.addWidget(label)
+        header = QWidget(self)
+        header.setStyleSheet(f"background: {BG_INPUT}; border: none; border-top-left-radius: 10px; border-top-right-radius: 10px;")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(13, 6, 9, 6)
+        header_layout.setSpacing(8)
+        label = QLabel(language or "CODE")
+        label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 650; letter-spacing: .5px; background: transparent;")
+        header_layout.addWidget(label)
+        header_layout.addStretch(1)
+        copy_button = QToolButton(header)
+        copy_button.setObjectName("copyCodeButton")
+        copy_button.setText("Copy")
+        copy_button.setCursor(Qt.PointingHandCursor)
+        copy_button.setToolTip("Copy code")
+        copy_button.setStyleSheet(f"QToolButton {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid {BORDER}; border-radius: 6px; padding: 3px 8px; font-size: 10px; }} QToolButton:hover {{ color: {TEXT}; background: {BG_PANEL}; border-color: {ACCENT}; }}")
+        copy_button.clicked.connect(lambda: QApplication.clipboard().setText(str(code)))
+        header_layout.addWidget(copy_button)
+        outer.addWidget(header)
 
         editor = QPlainTextEdit()
-        editor.setStyleSheet(f"QPlainTextEdit {{ background: transparent; color: {TEXT}; border: none; padding: 12px; selection-background-color: {BG_INPUT}; }}")
+        editor.setObjectName("codeBlockEditor")
+        editor.setStyleSheet(f"QPlainTextEdit {{ background: transparent; color: {TEXT}; border: none; padding: 14px; selection-background-color: #493568; }}")
         editor.setReadOnly(True)
         editor.setPlainText(code)
         editor.setLineWrapMode(QPlainTextEdit.NoWrap)
         editor.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         editor.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-
-        font = QFont("Cascadia Mono")
-        if font.family() != "Cascadia Mono":
-            font = QFont("Consolas")
-        font.setPointSize(10)
+        font = QFont("Cascadia Code")
+        if font.family() != "Cascadia Code": font = QFont("Consolas")
+        font.setPointSize(11)
         editor.setFont(font)
-
         line_count = max(1, code.count("\n") + 1)
-        line_height = max(18, font.pointSize() + 9)
-        editor.setFixedHeight(min(480, max(54, line_count * line_height + 22)))
+        line_height = max(20, font.pointSize() + 10)
+        editor.setFixedHeight(min(520, max(64, line_count * line_height + 24)))
         outer.addWidget(editor)
 
 
@@ -283,23 +298,24 @@ class MarkdownLabel(QTextBrowser):
         self.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
         
         body_style = f"""
-        body {{ font-family: 'Segoe UI', sans-serif; font-size: {int(font_size)}px; color: {TEXT}; line-height: 1.55; }}
-        h1, h2, h3 {{ color: {TEXT}; margin: 12px 0 6px 0; }}
-        h1 {{ font-size: 20px; }} h2 {{ font-size: 18px; }} h3 {{ font-size: 16px; }}
-        strong {{ color: #ffffff; }}
-        code {{ background: {BG_INPUT}; color: {TEXT}; padding: 2px 5px; border-radius: 4px; font-family: monospace; }}
-        a {{ color: #58a6ff; text-decoration: none; }}
-        p {{ margin: 6px 0 12px 0; white-space: normal; }}
-        li {{ margin: 3px 0; }}
+        body {{ font-family: 'Segoe UI', sans-serif; font-size: {max(17, int(font_size))}px; color: {TEXT}; line-height: 1.68; }}
+        h1, h2, h3, h4 {{ color: #f2eaff; margin: 22px 0 10px 0; font-weight: 750; }}
+        h1 {{ font-size: 27px; }} h2 {{ font-size: 23px; }} h3 {{ font-size: 20px; }} h4 {{ font-size: 18px; }}
+        strong {{ color: #ffffff; font-weight: 750; }}
+        em {{ color: #d7c5f5; }}
+        code {{ background: {BG_INPUT}; color: #e2ccff; padding: 3px 6px; border: 1px solid {BORDER}; border-radius: 5px; font-family: 'Cascadia Code', monospace; font-size: .92em; }}
+        a {{ color: #c2a2ff; text-decoration: none; }}
+        p {{ margin: 8px 0 15px 0; white-space: normal; }}
+        li {{ margin: 5px 0; padding-left: 3px; }}
         td, th {{ vertical-align: top; }}
         pre {{ white-space: pre-wrap; word-wrap: break-word; }}
-        ul, ol {{ margin: 6px 0 12px 0; padding-left: 20px; }}
-        blockquote {{ color: {TEXT_MUTED}; border-left: 3px solid {BORDER}; margin-left: 6px; padding-left: 12px; }}
-        table {{ border-collapse: collapse; margin: 10px 0 16px 0; }}
-        th, td {{ border: 1px solid {BORDER}; padding: 8px 12px; }}
+        ul, ol {{ margin: 10px 0 16px 0; padding-left: 25px; }}
+        blockquote {{ color: {TEXT_MUTED}; border-left: 3px solid {ACCENT}; background: {BG_PANEL}; margin: 12px 0; padding: 10px 15px; border-radius: 0 8px 8px 0; }}
+        table {{ border-collapse: collapse; margin: 14px 0 20px 0; }}
+        th, td {{ border: 1px solid {BORDER}; padding: 10px 13px; }}
         th {{ background: {BG_INPUT}; font-weight: 600; }}
-        pre {{ background: {BG_INPUT}; padding: 12px; border-radius: 6px; }}
-        hr {{ border: none; border-top: 1px solid {BORDER}; margin: 16px 0; }}
+        pre {{ background: {BG_INPUT}; padding: 14px; border: 1px solid {BORDER}; border-radius: 9px; }}
+        hr {{ border: none; border-top: 1px solid {BORDER}; margin: 22px 0; }}
         """
         self.document().setDefaultStyleSheet(body_style)
         self.setHtml(text)
@@ -1144,10 +1160,14 @@ class RemoteModelDialog(QDialog):
         return {'name': self.name.text().strip(), 'provider': 'anthropic' if self.anthropic.isChecked() else 'openai', 'base_url': self.base.text().strip(), 'model': self.model.text().strip(), 'api_key': self.key.text().strip()}
 
 class ModelSettingsDialog(QDialog):
+    saved = Signal(dict)
+    cancelled = Signal()
+
     def __init__(self, settings, installed_models, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Model settings")
-        self.setModal(True)
+        self.setModal(False)
+        self.setWindowFlags(Qt.Widget)
         self.setObjectName("settingsDialog")
         available = self.screen().availableGeometry() if self.screen() else QApplication.primaryScreen().availableGeometry()
         dialog_width = min(820, max(560, available.width() - 64))
@@ -1163,7 +1183,7 @@ class ModelSettingsDialog(QDialog):
             QRadioButton {{ color: {TEXT}; spacing: 9px; padding: 7px 2px; }}
             QRadioButton::indicator {{ width: 16px; height: 16px; }}
             QPushButton {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 9px 16px; min-width: 86px; }}
-            QPushButton:hover {{ background: #203044; border-color: #405a76; }}
+            QPushButton:hover {{ background: #203044; border-color: #7355a2; }}
         """)
 
         self._settings = dict(settings)
@@ -1385,7 +1405,7 @@ class ModelSettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._on_save)
-        buttons.rejected.connect(self.reject)
+        buttons.rejected.connect(self.cancelled.emit)
         buttons.setStyleSheet(f"QDialogButtonBox {{ border: none; }} QPushButton {{ min-width: 104px; min-height: 38px; }}")
         layout.addStretch(1)
         layout.addWidget(buttons)
@@ -1480,7 +1500,7 @@ class ModelSettingsDialog(QDialog):
             if not values["api_key"]:
                 self.status.setText("An API key is required for remote mode.")
                 return
-        self.accept()
+        self.saved.emit(values)
 
 
 class NovaWindow(QMainWindow):
@@ -1635,7 +1655,7 @@ class NovaWindow(QMainWindow):
 
         new_chat_btn = QPushButton("+ New Chat")
         new_chat_btn.setFixedHeight(42)
-        new_chat_btn.setStyleSheet(f"QPushButton {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 13px; color: {TEXT}; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: #1d2a38; border-color: #3a4d62; }} QPushButton:pressed {{ background: {BG_PANEL}; }}")
+        new_chat_btn.setStyleSheet(f"QPushButton {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 13px; color: {TEXT}; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: #241b38; border-color: #5a4380; }} QPushButton:pressed {{ background: {BG_PANEL}; }}")
         new_chat_btn.setCursor(Qt.PointingHandCursor)
         new_chat_btn.clicked.connect(self._new_chat)
         sidebar_layout.addWidget(new_chat_btn)
@@ -1649,7 +1669,7 @@ class NovaWindow(QMainWindow):
         self.chat_list.setSpacing(4)
         self.chat_list.setTextElideMode(Qt.ElideRight)
         self.chat_list.setUniformItemSizes(True)
-        self.chat_list.setStyleSheet(f"QListWidget {{ background: transparent; border: none; outline: none; }} QListWidget::item {{ color: {TEXT_MUTED}; padding: 0 11px; min-height: 38px; border: 1px solid transparent; border-radius: 8px; }} QListWidget::item:hover {{ background: {BG_INPUT}; color: {TEXT}; }} QListWidget::item:selected {{ background: #172433; color: {TEXT}; border: 1px solid #2b4057; }}")
+        self.chat_list.setStyleSheet(f"QListWidget {{ background: transparent; border: none; outline: none; }} QListWidget::item {{ color: {TEXT_MUTED}; padding: 0 11px; min-height: 38px; border: 1px solid transparent; border-radius: 8px; }} QListWidget::item:hover {{ background: {BG_INPUT}; color: {TEXT}; }} QListWidget::item:selected {{ background: #211832; color: {TEXT}; border: 1px solid #61458c; }}")
         self.chat_list.itemClicked.connect(self._on_chat_selected)
         sidebar_layout.addWidget(self.chat_list, 1)
 
@@ -1663,8 +1683,18 @@ class NovaWindow(QMainWindow):
         splitter.addWidget(sidebar)
 
         # Main Content
-        main_content = QWidget()
-        main_layout = QVBoxLayout(main_content)
+        main_content = QTabWidget()
+        main_content.setObjectName("workspaceViews")
+        main_content.setDocumentMode(True)
+        main_content.setStyleSheet(f"""
+            QTabWidget#workspaceViews::pane {{ border: none; background: {BG_MAIN}; }}
+            QTabBar::tab {{ color: {TEXT_MUTED}; background: {BG_PANEL}; border: 1px solid {BORDER}; border-bottom: none; padding: 7px 17px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; font-size: 11px; }}
+            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_INPUT}; border-color: {ACCENT}; }}
+            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: #211832; }}
+        """)
+        workspace_page = QWidget()
+        self.workspace_page = workspace_page
+        main_layout = QVBoxLayout(workspace_page)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
@@ -1683,7 +1713,7 @@ class NovaWindow(QMainWindow):
         self.model_selector.setMinimumHeight(36)
         self.model_selector.setIcon(make_icon("chevron_down", TEXT_MUTED, 13))
         self.model_selector.setLayoutDirection(Qt.LeftToRight)
-        self.model_selector.setStyleSheet(f"QPushButton {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 12px; color: {TEXT}; font-size: 12px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_INPUT}; border-color: #405a76; }}")
+        self.model_selector.setStyleSheet(f"QPushButton {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 12px; color: {TEXT}; font-size: 12px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_INPUT}; border-color: #7355a2; }}")
         self.model_selector.clicked.connect(self._show_model_menu)
 
         # Independent agent sessions, presented as browser-like tabs.
@@ -1701,8 +1731,8 @@ class NovaWindow(QMainWindow):
         self.agent_tabs.setStyleSheet(f"""
             QTabWidget#agentTabs::pane {{ border: none; background: transparent; }}
             QTabBar::tab {{ color: {TEXT_MUTED}; background: {BG_PANEL}; border: 1px solid {BORDER}; border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; padding: 8px 34px 8px 13px; min-width: 94px; max-width: 190px; margin-right: 4px; }}
-            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_INPUT}; border-color: #405a76; }}
-            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: #17212c; }}
+            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_INPUT}; border-color: #7355a2; }}
+            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: #211832; }}
         """)
         self.agent_tab_bar = self.agent_tabs.tabBar()
         self.agent_tab_bar.setExpanding(False)
@@ -1730,7 +1760,7 @@ class NovaWindow(QMainWindow):
         self.chat_container = QWidget()
         self.chat_container.setStyleSheet(f"background: {BG_MAIN};")
         self.chat_container_layout = QVBoxLayout(self.chat_container)
-        self.chat_container_layout.setContentsMargins(48, 30, 48, 34)
+        self.chat_container_layout.setContentsMargins(62, 36, 62, 42)
         self.chat_container_layout.setSpacing(0)
         self.chat_container_layout.addStretch()
         
@@ -1742,17 +1772,18 @@ class NovaWindow(QMainWindow):
         composer_area.setObjectName("composerArea")
         composer_area.setStyleSheet(f"QFrame#composerArea {{ background: {BG_MAIN}; border-top: 1px solid {BORDER}; }}")
         composer_layout = QVBoxLayout(composer_area)
-        composer_layout.setContentsMargins(34, 10, 34, 14)
+        composer_layout.setContentsMargins(42, 14, 42, 20)
 
         self.composer_box = QFrame()
         self.composer_box.setObjectName("composerBox")
         self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_PANEL}; border: 1px solid #304052; border-radius: 15px; }}")
         box_layout = QVBoxLayout(self.composer_box)
-        box_layout.setContentsMargins(12, 8, 10, 8)
+        box_layout.setContentsMargins(15, 11, 13, 11)
         box_layout.setSpacing(4)
 
         self.input = ComposerEdit()
         self.input.setPlaceholderText("Message Nova…")
+        self.input.setStyleSheet(f"QPlainTextEdit {{ color: {TEXT}; font-size: 16px; background: transparent; border: none; padding: 5px 3px; }}")
         self.input.submitted.connect(self._send)
         box_layout.addWidget(self.input)
 
@@ -1817,7 +1848,7 @@ class NovaWindow(QMainWindow):
 
         self.model_selector.setMinimumHeight(32)
         self.model_selector.setMaximumWidth(330)
-        self.model_selector.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {BORDER}; border-radius: 8px; padding: 0 9px; color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_INPUT}; border-color: #405a76; color: {TEXT}; }}")
+        self.model_selector.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {BORDER}; border-radius: 8px; padding: 0 9px; color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_INPUT}; border-color: #7355a2; color: {TEXT}; }}")
         controls.addWidget(self.model_selector)
 
         self.send_button = QPushButton()
@@ -1852,6 +1883,12 @@ class NovaWindow(QMainWindow):
         composer_layout.addWidget(self.composer_box)
         main_layout.addWidget(composer_area)
 
+        main_content.addTab(workspace_page, "Workspace")
+        main_content.setCurrentWidget(workspace_page)
+        self.main_content_stack = main_content
+        self._view_transition = None
+        main_content.currentChanged.connect(self._animate_main_view)
+        self.settings_page = None
         splitter.addWidget(main_content)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -2408,16 +2445,53 @@ class NovaWindow(QMainWindow):
     def _open_model_settings(self):
         if self.busy:
             return
-        dialog = ModelSettingsDialog(self._settings, getattr(self, "_installed_models", []), self)
-        if dialog.exec() == QDialog.Accepted:
-            values = dialog.values()
-            save_settings(values)
-            self._settings.update(values)
-            self._remote_model_catalog = {}
-            apply_to_environment(values)
-            if self._rebuild_core():
-                self._refresh_model_labels()
-            self._render_current_chat()
+        if self.settings_page is not None:
+            self.main_content_stack.removeWidget(self.settings_page)
+            self.settings_page.deleteLater()
+        page = ModelSettingsDialog(self._settings, getattr(self, "_installed_models", []), self)
+        page.setModal(False)
+        page.setWindowFlags(Qt.Widget)
+        page.saved.connect(self._apply_model_settings)
+        page.cancelled.connect(self._close_model_settings)
+        self.settings_page = page
+        self.main_content_stack.addTab(page, "Settings")
+        self.main_content_stack.setCurrentWidget(page)
+
+    def _animate_main_view(self, index):
+        """Use a short, non-blocking fade when switching Workspace/Settings."""
+        stack = getattr(self, "main_content_stack", None)
+        if stack is None or index < 0:
+            return
+        widget = stack.widget(index)
+        if widget is None:
+            return
+        effect = QGraphicsOpacityEffect(widget)
+        effect.setOpacity(0.72)
+        widget.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(170)
+        animation.setStartValue(0.72)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.OutCubic)
+        animation.finished.connect(lambda target=widget: target.setGraphicsEffect(None))
+        self._view_transition = animation
+        animation.start()
+
+    def _close_model_settings(self):
+        if hasattr(self, "main_content_stack"):
+            self.main_content_stack.setCurrentWidget(self.workspace_page)
+
+    def _apply_model_settings(self, values):
+        if not isinstance(values, dict):
+            return
+        save_settings(values)
+        self._settings.update(values)
+        self._remote_model_catalog = {}
+        apply_to_environment(self._settings)
+        if self._rebuild_core():
+            self._refresh_model_labels()
+        self._render_current_chat()
+        self._close_model_settings()
 
     def _open_noviqx_settings(self):
         """Re-open the NoviqX setup wizard from the Settings menu.
@@ -2600,6 +2674,16 @@ class NovaWindow(QMainWindow):
                 return
             if isinstance(plan, dict) and isinstance(plan.get("steps"), list):
                 self._insert_task_plan_panel().set_plan(plan)
+            return
+        if message.startswith("TASK_RUN_STATE:"):
+            try:
+                state = json.loads(message[len("TASK_RUN_STATE:"):])
+            except (TypeError, ValueError):
+                return
+            if isinstance(state, dict):
+                execution_state = getattr(self.core, "execution_state", None)
+                if isinstance(execution_state, dict):
+                    execution_state["last_run_state"] = state
             return
         if message.startswith("MODEL_ANSWER_DELTA:"):
             if not self._answer_started:

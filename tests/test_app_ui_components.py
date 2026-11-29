@@ -9,7 +9,7 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
-from App import AgentWorker, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
+from App import AgentWorker, CodeBlock, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
 
 
 class AppUIComponentTests(unittest.TestCase):
@@ -258,6 +258,49 @@ class AppUIComponentTests(unittest.TestCase):
         self.assertEqual(panel._steps.count(), 11)  # 10 steps + "+ 2 more steps"
         self.assertEqual(panel._progress.text(), "0 / 12 completed")
         panel.deleteLater()
+
+
+    def test_code_block_has_copy_control_and_readable_editor(self):
+        block = CodeBlock("print('nova')", "python")
+        editor = block.findChild(__import__("PySide6.QtWidgets", fromlist=["QPlainTextEdit"]).QPlainTextEdit, "codeBlockEditor")
+        copy = block.findChild(QToolButton, "copyCodeButton")
+        self.assertIsNotNone(editor)
+        self.assertIsNotNone(copy)
+        self.assertEqual(editor.toPlainText(), "print('nova')")
+        self.assertGreaterEqual(editor.font().pointSize(), 11)
+        block.deleteLater()
+
+    def test_settings_open_as_a_main_workspace_tab_not_a_modal_window(self):
+        class Memory:
+            messages = []
+            limit = 24
+        class Brain:
+            model = "fake-model"
+        class Core:
+            def __init__(self):
+                self.brain = Brain(); self.short_memory = Memory(); self.execution_state = {}
+            def set_access(self, **_kwargs): pass
+            def get_access(self): return {"pc": True, "web": True}
+            def set_effort(self, _name): pass
+            def set_thinking_enabled(self, _value): pass
+        class Store:
+            def list_chats(self): return []
+            def get_messages(self, _chat): return []
+            def create_chat(self): return "chat-test"
+        settings = {"provider":"local", "effort":"medium", "remote_models":"[]", "assistant_font_size":"18"}
+        with (mock.patch("App.load_settings", return_value=settings),
+              mock.patch("App.apply_to_environment"), mock.patch("App.NovaCore", Core),
+              mock.patch("App.ChatStore", Store), mock.patch("App.load_nova_logo", return_value=QPixmap()),
+              mock.patch.object(NovaWindow, "_start_model_discovery")):
+            window = NovaWindow()
+            window._open_model_settings()
+            self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Settings")
+            self.assertIs(window.main_content_stack.currentWidget(), window.settings_page)
+            self.assertFalse(window.settings_page.isModal())
+            self.assertFalse(window.settings_page.isWindow())
+            window._close_model_settings()
+            self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Workspace")
+            window.close(); window.deleteLater()
 
 
 if __name__ == "__main__":

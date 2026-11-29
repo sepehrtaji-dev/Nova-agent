@@ -10,7 +10,7 @@ import re
 
 from agent.activity import THINKING_ACTIVITY, format_activity
 from agent.cancellation import raise_if_cancelled
-from tools.task_plan import normalize_plan, open_steps
+from tools.task_plan import normalize_plan
 from agent.context_budget import compact_definitions, estimate_tokens, fit_messages
 from agent.goals import (
     describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals, waive_unavailable,
@@ -147,6 +147,7 @@ class ToolCallingLoop:
         self._thought_seen = False
         self._goals = []
         self._unavailable = set()
+        self.last_run_state = {"status": "idle", "completed": False}
         self.context_window_tokens = context_window_tokens
 
     def _check_cancelled(self):
@@ -346,20 +347,26 @@ class ToolCallingLoop:
             used += len(entry)
         return "\n\n".join(reversed(kept))
 
+    def _active_plan_steps(self):
+        return [s for s in self._plan_steps if str(s.get("status", "pending")).casefold() in {"pending", "in_progress"}]
+
+    def _failed_plan_steps(self):
+        return [s for s in self._plan_steps if str(s.get("status", "pending")).casefold() == "failed"]
+
     def _reminder(self, user_message):
         missing = unmet_goals(self._goals)
-        remaining = open_steps(self._plan_steps)
-        if not missing and not remaining:
+        remaining = self._active_plan_steps()
+        failed = self._failed_plan_steps()
+        if not missing and not remaining and not failed:
             return ""
         todo = []
         if missing:
             todo.append(describe_unmet(missing))
         if remaining:
             todo.append("task list items still open: " + "; ".join(s["description"] for s in remaining[:5]))
-        return (
-            f"Original request: {str(user_message).strip()[:500]} | Still to do: "
-            + "; ".join(todo) + ". Continue with the next tool call; do not stop yet."
-        )
+        if failed:
+            todo.append("items already marked failed (do not silently retry; explain them in the final status): " + "; ".join(s["description"] for s in failed[:4]))
+        return f"Original request: {str(user_message).strip()[:500]} | Still to do: " + "; ".join(todo) + ". Continue with the next useful tool call; do not repeat completed work."
 
     def _call_context(self, user_message, messages):
         return {
@@ -400,7 +407,55 @@ class ToolCallingLoop:
         except (TypeError, ValueError):
             return
         self._plan_steps = steps
-        self._status("TASK_PLAN:" + json.dumps({"steps": steps}, ensure_ascii=False))
+        self._publish_plan()
+
+    def _publish_plan(self):
+        if self._plan_steps:
+            self._status("TASK_PLAN:" + json.dumps({"steps": self._plan_steps}, ensure_ascii=False))
+
+    @staticmethod
+    def _tool_step_keywords(name):
+        return {
+            "web_search": ("search", "research", "browse", "look up", "investigate"),
+            "web_fetch": ("fetch", "open", "read", "inspect", "visit", "load"),
+            "read_file": ("read", "inspect", "review", "open", "load", "check"),
+            "write_file": ("write", "create", "save", "generate", "document", "readme", "export"),
+            "edit_file": ("edit", "modify", "update", "fix", "implement", "change", "refactor"),
+            "terminal": ("run", "execute", "test", "pytest", "unittest", "compile", "lint", "verify"),
+            "git": ("commit", "push", "branch", "git", "merge", "pull"),
+            "github": ("github", "repository", "pull request", "issue", "commit", "push"),
+        }.get(str(name), (str(name).replace("_", " "),))
+
+    def _advance_plan_after_tool(self, name, result):
+        if name == "update_plan" or not self._plan_steps:
+            return
+        if not isinstance(result, dict) or not result.get("ok") or result.get("verification") != "confirmed":
+            return
+        phrases = self._tool_step_keywords(name)
+        for step in self._active_plan_steps():
+            description = " ".join(str(step.get("description", "")).casefold().split())
+            if any(phrase in description for phrase in phrases):
+                step["status"] = "completed"
+                self._publish_plan()
+                return
+
+    def _store_run_state(self, goal, answer, missing=None, round_failures=None):
+        failed, active = self._failed_plan_steps(), self._active_plan_steps()
+        missing = list(unmet_goals(self._goals) if missing is None else missing)
+        failures = list(round_failures or [])
+        complete = not missing and not failed and not active and not failures and not self._unavailable
+        self.last_run_state = {
+            "goal": str(goal or "")[:1000],
+            "status": "completed" if complete else "needs_attention",
+            "completed": bool(complete),
+            "failed_steps": [str(x.get("description", "")) for x in failed],
+            "unfinished_steps": [str(x.get("description", "")) for x in active],
+            "unavailable_tools": sorted(self._unavailable),
+            "answer": str(answer or "")[:2000],
+        }
+        self.last_run_state["answer"] = str(answer or "")[:2000]
+        self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
+        return str(answer or "")
 
     def _unfinished_work(self, round_failures):
         """Describe work that is provably not done yet, or return ''."""
@@ -413,7 +468,7 @@ class ToolCallingLoop:
         missing = unmet_goals(self._goals)
         if missing:
             parts.append("The request is not complete: " + describe_unmet(missing) + ".")
-        remaining = open_steps(self._plan_steps)
+        remaining = self._active_plan_steps()
         if remaining:
             listing = "; ".join(
                 f"{step['description']} ({step['status']})" for step in remaining[:6]
@@ -472,6 +527,7 @@ class ToolCallingLoop:
         self._unavailable = set()
         self._plan_steps = []
         self._thought_seen = False
+        self.last_run_state = {"goal": str(user_message or "")[:1000], "status": "running", "completed": False}
         for round_index in range(self.max_rounds):
             self._check_cancelled()
             self._status(THINKING_ACTIVITY)
@@ -546,7 +602,7 @@ class ToolCallingLoop:
                             + " failed repeatedly and could not be used, so this may not "
                             "include fresh information."
                         )
-                    return answer
+                    return self._store_run_state(user_message, answer, missing=missing, round_failures=round_failures)
                 raise ToolLoopError("The model returned neither a final answer nor a tool call.")
 
             if content:
@@ -654,6 +710,7 @@ class ToolCallingLoop:
                     round_failures.append(f"{name}: {str(detail)[:160]}")
                 if not failed_call and not repeat_block:
                     record_goal_result(self._goals, name)
+                    self._advance_plan_after_tool(name, result)
                 if call_number == len(parsed_calls) - 1:
                     reminder = self._reminder(user_message)
                     if reminder:
@@ -730,4 +787,4 @@ class ToolCallingLoop:
             text += "\n\n" + finished
         elif unmet_goals(self._goals):
             text += "\n\nNote: this is not complete. " + describe_unmet(unmet_goals(self._goals)).capitalize() + "."
-        return text
+        return self._store_run_state(user_message, text, missing=unmet_goals(self._goals), round_failures=[])

@@ -142,6 +142,7 @@ class NovaCore:
             "last_plan": None,
             "verified_tools": [],
             "last_verified": None,
+            "last_run_state": None,
         }
 
     def set_thinking_enabled(self, enabled):
@@ -1535,6 +1536,13 @@ class NovaCore:
     def _ask_with_native_tool_calls(self, message):
         """Use a model-driven tool/result loop when the backend supports it."""
         allowed = self._allowed_tools()
+        state = getattr(self, "execution_state", None)
+        if isinstance(state, dict):
+            state["last_run_state"] = {
+                "goal": str(message or "")[:1000],
+                "status": "running",
+                "completed": False,
+            }
         if not allowed:
             # An empty registry or disabled capabilities is not a reason to
             # stop talking. Route through the conversational path, which can
@@ -1571,9 +1579,21 @@ class NovaCore:
                 "act on something. You may request multiple independent tools in "
                 "one turn. After receiving each tool result, decide what to do next; "
                 "continue until the user's goal is met or you need clarification. "
+                "The CURRENT user message is the sole source of the active goal. Prior "
+                "messages are context only, not pending instructions. Never resume, "
+                "repeat, re-plan, or extend an earlier task unless the current user "
+                "explicitly asks to continue, resume, finish, or change it. A short "
+                "thanks, acknowledgement, greeting, or stop request is conversation: "
+                "do not call tools or reopen previous work. If the user starts a new "
+                "task, plan only that new task. "
                 "For a request with several parts (for example: research something, "
                 "then write a file about it) call update_plan first and finish every "
-                "part. A web search is only research, never the deliverable: after "
+                "part. After each verified operation, update the existing full plan "
+                "so completed steps are marked completed. For code changes, write or "
+                "update focused tests and run them with the terminal tool; use the "
+                "project directory as working_directory, inspect failures, fix them, "
+                "and rerun the relevant tests. Never say tests passed unless the "
+                "terminal returned exit code 0. A web search is only research, never "
                 "searching, use what you found and call write_file with the COMPLETE "
                 "document in 'content'. Never end a turn with a message that only says "
                 "what you are about to do; do it with a tool call, then report what was "
@@ -1639,12 +1659,24 @@ class NovaCore:
                 context="\n\n".join(context_parts),
                 history=self._native_history(),
             )
+            state = getattr(self, "execution_state", None)
+            if isinstance(state, dict):
+                state["last_plan"] = {"steps": list(loop._plan_steps)} if loop._plan_steps else None
+                state["last_run_state"] = dict(loop.last_run_state or {})
         except Exception as exc:
             from agent.cancellation import GenerationCancelled
             if isinstance(exc, GenerationCancelled):
                 raise
             logging.exception("Native tool loop failed")
             response = _tool_failure_message(exc)
+            state = getattr(self, "execution_state", None)
+            if isinstance(state, dict):
+                state["last_run_state"] = {
+                    "goal": str(message or "")[:1000],
+                    "status": "needs_attention",
+                    "completed": False,
+                    "answer": str(response)[:2000],
+                }
 
         if guarded_identity and self_knowledge is not None:
             try:
@@ -1655,6 +1687,54 @@ class NovaCore:
         self._status("Done")
         self.short_memory.add("assistant", str(response))
         return str(response)
+
+    @staticmethod
+    def _is_task_closure_message(message):
+        text = " ".join(str(message or "").casefold().split()).strip(" .!?,؛؟")
+        if len(text) > 72:
+            return False
+        phrases = {
+            "thanks", "thank you", "thanks a lot", "thank you so much", "thx",
+            "great thanks", "perfect thanks", "awesome thanks", "got it", "cool",
+            "great", "perfect", "nice", "that's all", "that is all", "we are done",
+            "we're done", "done for now", "stop", "stop here", "let's stop",
+            "lets stop", "that's enough", "that is enough", "no more", "end here",
+            "مرسی", "ممنون", "خیلی ممنون", "دستت درد نکنه", "خسته نباشی",
+            "فعلا بسه", "فعلاً بسه", "کافیه", "تمام", "دیگه کاری ندارم",
+        }
+        return text in phrases
+
+    def _respond_to_task_closure(self, message):
+        state = getattr(self, "execution_state", {}).get("last_run_state")
+        if not isinstance(state, dict) or not str(state.get("goal") or "").strip():
+            return None
+        goal = str(state.get("goal") or "").strip()
+        completed = bool(state.get("completed"))
+        status = "completed and verified" if completed else "not fully completed"
+        prompt = (
+            "The user is sending a brief acknowledgement or asking to stop. "
+            "Reply naturally and briefly to the CURRENT message only. Do not plan, "
+            "call tools, resume, or reopen the earlier task. Previous task status: "
+            f"{status}. Previous task: {goal[:500]}. "
+            "If it was completed, say plainly that the requested work is done. "
+            "If it was not completed, be honest that it remains incomplete. "
+            f"Current user message: {message}"
+        )
+        try:
+            response = self._generate_with_native_thinking(
+                prompt,
+                system_prompt=(self._identity_system_prompt()
+                    + " You are in conversation-only mode. Never emit tool calls, "
+                    "plans, task lists, or promises to continue in the background. "
+                    "Use concise natural language in the user's language."),
+            )
+        except Exception:
+            response = ""
+        if not isinstance(response, str) or not response.strip():
+            response = "You're welcome — the requested task is complete." if completed else "You're welcome. The previous task is not fully complete yet."
+        self._status("Done")
+        self.short_memory.add("assistant", response.strip())
+        return response.strip()
 
     def ask(self, message):
         self._check_cancelled()
@@ -1674,10 +1754,20 @@ class NovaCore:
         if not message:
             return "Please enter a message."
 
-        self.short_memory.add(
-            "user",
-            message
-        )
+        if self._is_task_closure_message(message):
+            self.short_memory.add("user", message)
+            closure = self._respond_to_task_closure(message)
+            if closure is not None:
+                return closure
+        else:
+            self.short_memory.add("user", message)
+            state = getattr(self, "execution_state", None)
+            if isinstance(state, dict):
+                state["last_run_state"] = {
+                    "goal": str(message or "")[:1000],
+                    "status": "running",
+                    "completed": False,
+                }
 
         direct_diagnostics_answer = self._direct_self_diagnostics_answer(message)
         if direct_diagnostics_answer is not None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 # Exact matches for every tool in the registry manifest (config/tools.json).
 TOOL_ACTIVITIES = {
     "web_search": "Searching the web",
+    "web_fetch": "Reading a webpage",
     "read_file": "Reading the file",
     "write_file": "Writing the file",
     "edit_file": "Editing the file",

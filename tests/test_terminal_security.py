@@ -156,5 +156,28 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertNotIn("no program named", result.lower())
 
 
+    def test_working_directory_is_confined_to_selected_workspace(self):
+        import os
+        import tempfile
+        os.makedirs(os.path.join(self.tool.projects_path, "nova-tests"), exist_ok=True)
+        expected = os.path.realpath(os.path.join(self.tool.projects_path, "nova-tests"))
+        self.assertEqual(self.tool._get_cwd("projects", "nova-tests"), expected)
+        with self.assertRaises(ValueError):
+            self.tool._get_cwd("projects", "../")
+        with self.assertRaises(ValueError):
+            self.tool._get_cwd("projects", os.path.abspath(tempfile.gettempdir()))
+
+    def test_terminal_executes_program_from_project_subfolder(self):
+        import os
+        import shutil
+        import sys
+        folder = os.path.join(self.tool.projects_path, "nova-test-run")
+        os.makedirs(folder, exist_ok=True)
+        result = self.tool.run({"command": '"' + sys.executable + '" --version',
+                                "location": "projects", "working_directory": "nova-test-run"})
+        self.assertIn(os.path.realpath(folder), result)
+        self.assertIn("STATUS: SUCCESS", result)
+
+
 if __name__ == "__main__":
     unittest.main()

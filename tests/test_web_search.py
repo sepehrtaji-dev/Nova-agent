@@ -233,5 +233,45 @@ class WebResultRelevanceTests(unittest.TestCase):
         self.assertNotIn("duckduckgo.com", result)
 
 
+    @patch("urllib.request.urlopen")
+    def test_search_uses_yahoo_rss_when_other_engines_return_nothing(self, urlopen):
+        urlopen.side_effect = [
+            FakeResponse("<html><body>no ddg results</body></html>"),
+            FakeResponse("<html><body>no bing results</body></html>"),
+            FakeResponse("""<?xml version="1.0"?><rss><channel><item>
+                <title>Python 3.15 release notes</title>
+                <link>https://python.example/releases/3.15</link>
+                <description>Official Python release notes and changes.</description>
+            </item></channel></rss>"""),
+        ]
+        result = self.tool.run({"query": "Python 3.15 release notes"})
+        self.assertIn("Title: Python 3.15 release notes", result)
+        self.assertIn("https://python.example/releases/3.15", result)
+        self.assertEqual(urlopen.call_count, 3)
+
+
+class WebFetchReadabilityTests(unittest.TestCase):
+    def test_html_extraction_keeps_headers_bullets_and_links(self):
+        result = WebSearchTool._extract_html_text("""
+          <html><body><nav>ignore me</nav><main>
+            <h2>Installation</h2><p>Install the package.</p>
+            <ul><li>First step</li><li>Second step</li></ul>
+            <p><a href="https://example.org/docs">Documentation</a></p>
+            <script>do not include this</script>
+          </main></body></html>
+        """)
+        self.assertIn("## Installation", result)
+        self.assertIn("• First step", result)
+        self.assertIn("• Second step", result)
+        self.assertIn("https://example.org/docs", result)
+        self.assertNotIn("ignore me", result)
+        self.assertNotIn("do not include", result)
+
+    def test_web_fetch_tool_is_exposed_in_manifest(self):
+        from tools import load_tools
+        registry = load_tools()
+        self.assertTrue(registry.exists("web_fetch"))
+
+
 if __name__ == "__main__":
     unittest.main()
