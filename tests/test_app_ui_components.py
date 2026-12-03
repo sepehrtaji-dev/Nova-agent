@@ -26,7 +26,7 @@ class AppUIComponentTests(unittest.TestCase):
         self.assertIsNotNone(tabs)
         self.assertEqual(
             [tabs.tabText(index) for index in range(tabs.count())],
-            ["Models", "Instructions", "Profile", "Appearance"],
+            ["Models", "Context", "Instructions", "Profile", "Appearance"],
         )
         self.assertEqual(dialog.font_slider.minimum(), 15)
         self.assertEqual(dialog.font_slider.maximum(), 24)
