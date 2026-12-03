@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.error
 import urllib.request
 import unicodedata
+import xml.etree.ElementTree as ET
 
 
 class WebSearchTool:
@@ -172,6 +173,7 @@ class WebSearchTool:
                 "https://www.bing.com/search",
                 {"q": query, "count": "10", "setlang": "en", "mkt": "en-US", "cc": "US"},
             ),
+            ("yahoo_rss", "https://search.yahoo.com/rss", {"p": query}),
         )
         errors = []
         for provider, endpoint, params in providers:
@@ -193,9 +195,20 @@ class WebSearchTool:
                 if len(raw) > 2_000_000:
                     errors.append(f"{provider}: response exceeded 2 MB")
                     continue
-                parser = SearchResultParser(provider)
-                parser.feed(raw.decode("utf-8", errors="replace"))
-                parser.close()
+                if provider == "yahoo_rss":
+                    parsed_feed = ET.fromstring(raw)
+                    feed_results = []
+                    for entry in parsed_feed.findall(".//item"):
+                        feed_results.append({
+                            "title": entry.findtext("title", default=""),
+                            "url": entry.findtext("link", default=""),
+                            "snippet": entry.findtext("description", default=""),
+                        })
+                    parser = type("ParsedFeed", (), {"results": feed_results})()
+                else:
+                    parser = SearchResultParser(provider)
+                    parser.feed(raw.decode("utf-8", errors="replace"))
+                    parser.close()
                 cleaned = []
                 seen = set()
                 for item in parser.results:
@@ -313,6 +326,63 @@ class WebSearchTool:
         )
         text = " ".join(text.split())
         return text[:limit]
+
+    @staticmethod
+    def _extract_html_text(document):
+        """Convert a page to readable text without flattening its structure."""
+        from html.parser import HTMLParser
+
+        class Extractor(HTMLParser):
+            HIDDEN = {"script", "style", "noscript", "svg", "nav", "footer", "aside", "form"}
+            BLOCK = {"p", "div", "section", "article", "main", "header", "blockquote", "pre"}
+
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.parts = []
+                self.hidden_depth = 0
+                self.links = []
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if self.hidden_depth:
+                    if tag in self.HIDDEN: self.hidden_depth += 1
+                    return
+                if tag in self.HIDDEN:
+                    self.hidden_depth = 1
+                    return
+                if tag in self.BLOCK: self.parts.append("\n\n")
+                if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                    self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
+                elif tag == "li":
+                    self.parts.append("\n• ")
+                elif tag == "br":
+                    self.parts.append("\n")
+                elif tag == "img" and attrs.get("alt"):
+                    self.parts.append(" [Image: " + attrs["alt"] + "] ")
+                elif tag == "a":
+                    self.links.append((attrs.get("href", ""), []))
+
+            def handle_data(self, data):
+                if self.hidden_depth: return
+                self.parts.append(data)
+                if self.links: self.links[-1][1].append(data)
+
+            def handle_endtag(self, tag):
+                if self.hidden_depth:
+                    if tag in self.HIDDEN: self.hidden_depth = max(0, self.hidden_depth - 1)
+                    return
+                if tag == "a" and self.links:
+                    href, label_parts = self.links.pop()
+                    label = " ".join(" ".join(label_parts).split())
+                    if href.startswith(("http://", "https://")) and href not in label:
+                        self.parts.append(" (" + href + ")")
+                if tag in self.BLOCK or tag == "li": self.parts.append("\n")
+
+        parser = Extractor()
+        parser.feed(str(document or ""))
+        parser.close()
+        lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
+        return "\n".join(line for line in lines if line).strip()
 
     def _resolve_public_url(self, url):
         """Validate a URL and return its resolved public IPs for connection pinning."""
@@ -460,7 +530,16 @@ class WebSearchTool:
 
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": self.user_agent, "Accept": "text/html,text/plain,application/json,application/xml"},
+            headers={
+                "User-Agent": self.user_agent,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.6",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
+                "Sec-Fetch-Dest": "document",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "none",
+            },
         )
         # Ignore ambient proxy settings: proxying would bypass the pinned socket.
         opener = urllib.request.build_opener(
@@ -496,9 +575,7 @@ class WebSearchTool:
             # Unknown or invalid header charset (e.g. iso-8859-11): fall back.
             document = raw.decode("utf-8", errors="replace")
         if "html" in content_type:
-            document = re.sub(r"(?is)<(script|style|noscript|svg)\b[^>]*>.*?</\1\s*>", " ", document)
-            document = re.sub(r"(?s)<[^>]+>", " ", document)
-            document = html.unescape(document)
+            document = self._extract_html_text(document)
         document = re.sub(r"[ \t\r\f\v]+", " ", document)
         document = re.sub(r"\n\s*\n+", "\n\n", document).strip()
         if not document:
@@ -508,6 +585,7 @@ class WebSearchTool:
             "WEB_FETCH_SUCCESS\n"
             f"URL: {final_url}\n"
             f"Content-Type: {content_type or 'unknown'}\n"
+            "Source: direct fetch\n"
             f"Characters: {len(document)}\n"
             "BEGIN_PAGE_TEXT\n"
             f"{document[:12000]}\n"

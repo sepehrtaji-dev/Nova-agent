@@ -6,8 +6,45 @@ and results are returned as tool messages. The model chooses the next step.
 from __future__ import annotations
 
 import json
+import re
 
 from agent.activity import THINKING_ACTIVITY, format_activity
+from agent.cancellation import raise_if_cancelled
+from tools.task_plan import normalize_plan
+from agent.context_budget import (
+    OUTPUT_RESERVE_TOKENS, compact_definitions, estimate_tokens, fit_messages, message_tokens,
+)
+from agent.goals import (
+    describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals, waive_unavailable,
+)
+
+
+# Failures that retrying cannot fix (the session simply does not allow the tool).
+_PERMANENT_FAILURES = (
+    "is disabled by session permissions",
+    "is not enabled in this session",
+    "is not registered",
+)
+
+
+def _is_permanent_failure(result):
+    error = str(result.get("error") or "") if isinstance(result, dict) else ""
+    return any(marker in error for marker in _PERMANENT_FAILURES)
+
+
+_FILE_NAME = re.compile(
+    r"\b([\w\-]+\.(?:md|txt|json|csv|html?|py|js|ts|ya?ml|toml|ini|cfg|log|c|cpp|h|java|rs|go|sh))\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_output_path(request):
+    """File name the user asked for, else a sensible default."""
+    text = str(request or "")
+    named = _FILE_NAME.search(text)
+    if named:
+        return named.group(1)
+    return "README.md" if re.search(r"read\s?me", text, re.IGNORECASE) else "notes.md"
 
 
 class ToolLoopError(RuntimeError):
@@ -49,6 +86,31 @@ class ToolCallingLoop:
 
     MAX_RESULT_CHARS = 40000
     MAX_CALLS_PER_TURN = 6
+    # How many times a premature final answer may be sent back for more work
+    # (a failed tool call, or checklist items still open) before it is accepted.
+    MAX_CONTINUATIONS = 4
+    # A model that keeps repeating the same call is stuck, not working. The same
+    # call is run at most this many times per turn, and a call that already
+    # failed this many times is not retried unchanged.
+    MAX_IDENTICAL_CALLS = 3
+    MAX_IDENTICAL_FAILURES = 2
+    # Rounds in a row where every call was a blocked repeat before the loop
+    # stops asking for tools and makes the model summarize.
+    MAX_BLOCKED_ROUNDS = 2
+    # Prompt budget used when the backend does not report its context window
+    # (hosted models have very large windows).
+    DEFAULT_CONTEXT_TOKENS = 60000
+    # Above this share of the window, tool descriptions are shortened.
+    COMPACT_DEFINITIONS_SHARE = 0.35
+    LEDGER_CHARS = 12000
+    # Per-turn budgets by tool. A model can keep a search going forever by
+    # rewording the query each time, which no exact-repeat check catches.
+    TOOL_CALL_LIMITS = {"web_search": 5}
+    # Successful searches after which research counts as done and the loop
+    # offers only the tools that finish the rest of the request.
+    ENOUGH_SEARCHES = 2
+    # A tool that failed this many times in one turn is treated as unavailable.
+    MAX_TOOL_FAILURES = 3
 
     def __init__(
         self,
@@ -64,6 +126,9 @@ class ToolCallingLoop:
         on_answer_delta=None,
         on_thought_delta=None,
         max_rounds=12,
+        cancel_event=None,
+        max_continuations=None,
+        context_window_tokens=None,
     ):
         self.brain = brain
         self.tools = tools
@@ -76,6 +141,19 @@ class ToolCallingLoop:
         self.on_answer_delta = on_answer_delta
         self.on_thought_delta = on_thought_delta
         self.max_rounds = max(1, int(max_rounds or 12))
+        self.cancel_event = cancel_event
+        self.max_continuations = (
+            self.MAX_CONTINUATIONS if max_continuations is None else max(0, int(max_continuations))
+        )
+        self._plan_steps = []
+        self._thought_seen = False
+        self._goals = []
+        self._unavailable = set()
+        self.last_run_state = {"status": "idle", "completed": False}
+        self.context_window_tokens = context_window_tokens
+
+    def _check_cancelled(self):
+        raise_if_cancelled(self.cancel_event)
 
     def _status(self, message):
         if callable(self.status):
@@ -84,16 +162,40 @@ class ToolCallingLoop:
             except Exception:
                 pass
 
+    def _round_thought_callback(self):
+        """Wrap on_thought_delta so each round's thinking starts on a new paragraph.
+
+        Without a separator, the thinking from consecutive rounds runs together
+        in the panel ("...search the web.I'll search the web...").
+        """
+        callback = self.on_thought_delta
+        if not callable(callback):
+            return callback
+        state = {"first": True}
+
+        def emit(piece):
+            if state["first"]:
+                state["first"] = False
+                if self._thought_seen:
+                    piece = "\n\n" + str(piece)
+                self._thought_seen = True
+            callback(piece)
+
+        return emit
+
     def _generate_turn(self, messages, definitions, system_prompt):
         stream_method = getattr(self.brain, "generate_tool_turn_stream", None)
         if callable(stream_method):
-            return stream_method(
-                messages=messages,
-                tools=definitions,
-                system_prompt=system_prompt,
-                on_token=self.on_answer_delta,
-                on_thought_delta=self.on_thought_delta,
-            )
+            stream_kwargs = {
+                "messages": messages,
+                "tools": definitions,
+                "system_prompt": system_prompt,
+                "on_token": self.on_answer_delta,
+                "on_thought_delta": self._round_thought_callback(),
+            }
+            if getattr(self.brain, "supports_cancel_event", False):
+                stream_kwargs["cancel_event"] = self.cancel_event
+            return stream_method(**stream_kwargs)
         return self.brain.generate_tool_turn(
             messages=messages,
             tools=definitions,
@@ -158,13 +260,31 @@ class ToolCallingLoop:
         # A single human-readable activity event drives the live status chip
         # ("Searching the web…", "Reading the file…") instead of raw tool
         # names flickering past.
+        self._check_cancelled()
         self._status(format_activity(name))
         try:
             result = self.tools.execute(name, encoded)
         except Exception as exc:
-            result = f"TOOL_EXECUTION_EXCEPTION: {type(exc).__name__}: {exc}"
+            # Execution exceptions are failures, not tool output. Returning
+            # ok=True here let downstream code mistake a thrown exception for
+            # a successfully executed tool (and even let a permissive verifier
+            # confirm the exception text).
+            self._status(f"Tool failed: {name}")
+            self._check_cancelled()
+            return {
+                "ok": False,
+                "error": f"Tool execution failed: {type(exc).__name__}: {exc}",
+            }
+        self._check_cancelled()
         if not isinstance(result, str):
             result = str(result)
+
+        # ToolRegistry converts callable exceptions into a stable error string.
+        # Treat that sentinel as a failed execution before verification: a
+        # verifier must never be able to "confirm" an exception message.
+        if result.startswith("Tool execution error:"):
+            self._status(f"Tool failed: {name}")
+            return {"ok": False, "error": result}
 
         verification = None
         try:
@@ -201,6 +321,179 @@ class ToolCallingLoop:
             "output": output,
         }
 
+    def _budget_tokens(self):
+        window = self.context_window_tokens
+        if window is None:
+            window = getattr(self.brain, "context_window_tokens", None)
+        if isinstance(window, int) and not isinstance(window, bool) and window >= 1024:
+            return window
+        return self.DEFAULT_CONTEXT_TOKENS
+
+    def _tool_ledger(self, messages):
+        """Compact, readable record of what the tools returned this turn.
+
+        write_file builds a document from this, so it must hold the research
+        itself, not the JSON-escaped session context the model was shown.
+        """
+        calls = {}
+        entries = []
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") == "assistant":
+                for call in message.get("tool_calls") or []:
+                    function = call.get("function", {}) if isinstance(call, dict) else {}
+                    calls[call.get("id")] = (function.get("name", ""), function.get("arguments", {}))
+            elif message.get("role") == "tool":
+                try:
+                    data = json.loads(message.get("content") or "")
+                except (TypeError, ValueError):
+                    data = {}
+                name, arguments = calls.get(message.get("tool_call_id"), (message.get("name", "tool"), {}))
+                if name == "update_plan" or not isinstance(data, dict) or not data.get("ok"):
+                    continue
+                shown = {k: v for k, v in (arguments or {}).items() if k != "content"} if isinstance(arguments, dict) else {}
+                entries.append(
+                    f"[{name}] {json.dumps(shown, ensure_ascii=False)[:300]}\n"
+                    f"{str(data.get('output', ''))[:6000]}"
+                )
+        kept, used = [], 0
+        for entry in reversed(entries):  # newest results matter most
+            if used + len(entry) > self.LEDGER_CHARS and kept:
+                break
+            kept.append(entry)
+            used += len(entry)
+        return "\n\n".join(reversed(kept))
+
+    def _active_plan_steps(self):
+        return [s for s in self._plan_steps if str(s.get("status", "pending")).casefold() in {"pending", "in_progress"}]
+
+    def _failed_plan_steps(self):
+        return [s for s in self._plan_steps if str(s.get("status", "pending")).casefold() == "failed"]
+
+    def _reminder(self, user_message):
+        missing = unmet_goals(self._goals)
+        remaining = self._active_plan_steps()
+        failed = self._failed_plan_steps()
+        if not missing and not remaining and not failed:
+            return ""
+        todo = []
+        if missing:
+            todo.append(describe_unmet(missing))
+        if remaining:
+            todo.append("task list items still open: " + "; ".join(s["description"] for s in remaining[:5]))
+        if failed:
+            todo.append("items already marked failed (do not silently retry; explain them in the final status): " + "; ".join(s["description"] for s in failed[:4]))
+        return f"Original request: {str(user_message).strip()[:500]} | Still to do: " + "; ".join(todo) + ". Continue with the next useful tool call; do not repeat completed work."
+
+    def _call_context(self, user_message, messages):
+        return {
+            "message": user_message,
+            **(self.prepare_context if isinstance(self.prepare_context, dict) else {}),
+            "tool_history": self._tool_ledger(messages),
+            "status": self._status,
+        }
+
+    def _finish_file_goal(self, user_message, messages):
+        """Last resort: write the requested file ourselves.
+
+        A weak model can keep talking instead of calling write_file. write_file
+        already knows how to generate its own content from the tool ledger when
+        'content' is omitted, so the loop makes that call itself rather than
+        return research without the file the user asked for.
+        """
+        goal = next((g for g in unmet_goals(self._goals) if g.key == "file"), None)
+        if (
+            goal is None
+            or "write_file" not in self.allowed_tools
+            or "write_file" in self._unavailable
+        ):
+            return ""
+        path = _infer_output_path(user_message)
+        self._status("Writing the requested file...")
+        result = self._execute_call("write_file", {"path": path}, self._call_context(user_message, messages))
+        if not result.get("ok") or result.get("verification") == "failed":
+            return ""
+        record_goal_result(self._goals, "write_file")
+        return f"I wrote {path} myself because the model did not call the write tool."
+
+    def _record_plan(self, output):
+        """Remember the model's task checklist and publish it to the UI."""
+        try:
+            data = json.loads(output) if isinstance(output, str) else {}
+            steps = normalize_plan(data.get("steps")) if isinstance(data, dict) else []
+        except (TypeError, ValueError):
+            return
+        self._plan_steps = steps
+        self._publish_plan()
+
+    def _publish_plan(self):
+        if self._plan_steps:
+            self._status("TASK_PLAN:" + json.dumps({"steps": self._plan_steps}, ensure_ascii=False))
+
+    @staticmethod
+    def _tool_step_keywords(name):
+        return {
+            "web_search": ("search", "research", "browse", "look up", "investigate"),
+            "web_fetch": ("fetch", "open", "read", "inspect", "visit", "load"),
+            "read_file": ("read", "inspect", "review", "open", "load", "check"),
+            "write_file": ("write", "create", "save", "generate", "document", "readme", "export"),
+            "edit_file": ("edit", "modify", "update", "fix", "implement", "change", "refactor"),
+            "terminal": ("run", "execute", "test", "pytest", "unittest", "compile", "lint", "verify"),
+            "git": ("commit", "push", "branch", "git", "merge", "pull"),
+            "github": ("github", "repository", "pull request", "issue", "commit", "push"),
+        }.get(str(name), (str(name).replace("_", " "),))
+
+    def _advance_plan_after_tool(self, name, result):
+        if name == "update_plan" or not self._plan_steps:
+            return
+        if not isinstance(result, dict) or not result.get("ok") or result.get("verification") != "confirmed":
+            return
+        phrases = self._tool_step_keywords(name)
+        for step in self._active_plan_steps():
+            description = " ".join(str(step.get("description", "")).casefold().split())
+            if any(phrase in description for phrase in phrases):
+                step["status"] = "completed"
+                self._publish_plan()
+                return
+
+    def _store_run_state(self, goal, answer, missing=None, round_failures=None):
+        failed, active = self._failed_plan_steps(), self._active_plan_steps()
+        missing = list(unmet_goals(self._goals) if missing is None else missing)
+        failures = list(round_failures or [])
+        complete = not missing and not failed and not active and not failures and not self._unavailable
+        self.last_run_state = {
+            "goal": str(goal or "")[:1000],
+            "status": "completed" if complete else "needs_attention",
+            "completed": bool(complete),
+            "failed_steps": [str(x.get("description", "")) for x in failed],
+            "unfinished_steps": [str(x.get("description", "")) for x in active],
+            "unavailable_tools": sorted(self._unavailable),
+            "answer": str(answer or "")[:2000],
+        }
+        self.last_run_state["answer"] = str(answer or "")[:2000]
+        self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
+        return str(answer or "")
+
+    def _unfinished_work(self, round_failures):
+        """Describe work that is provably not done yet, or return ''."""
+        parts = []
+        if round_failures:
+            parts.append(
+                "These tool calls failed in your last step: "
+                + "; ".join(round_failures[:4]) + "."
+            )
+        missing = unmet_goals(self._goals)
+        if missing:
+            parts.append("The request is not complete: " + describe_unmet(missing) + ".")
+        remaining = self._active_plan_steps()
+        if remaining:
+            listing = "; ".join(
+                f"{step['description']} ({step['status']})" for step in remaining[:6]
+            )
+            parts.append("Task list items that are not completed: " + listing + ".")
+        return " ".join(parts)
+
     def run(self, user_message, *, system_prompt, context="", history=None):
         definitions = self._definitions()
         if not definitions:
@@ -225,10 +518,68 @@ class ToolCallingLoop:
             if role in {"user", "assistant"} and content:
                 messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": prompt})
+        prompt_index = len(messages) - 1
 
+        self._goals = infer_goals(user_message, self.allowed_tools)
+        budget = self._budget_tokens()
+        fixed = estimate_tokens(system_prompt or "") + estimate_tokens(definitions)
+        if fixed > budget * self.COMPACT_DEFINITIONS_SHARE:
+            definitions = compact_definitions(definitions)
+            fixed = estimate_tokens(system_prompt or "") + estimate_tokens(definitions)
+        focus_tools = None
+
+        def fitted():
+            return fit_messages(
+                messages, budget_tokens=budget, fixed_tokens=fixed, protect_index=prompt_index,
+            )
+
+        round_failures = []
+        continuations = 0
+        stalled_nudges = 0
+        last_nudged_answer = None
+        call_counts = {}
+        failure_counts = {}
+        blocked_rounds = 0
+        tool_counts = {}
+        tool_failures = {}
+        self._unavailable = set()
+        self._plan_steps = []
+        self._thought_seen = False
+        self.last_run_state = {"goal": str(user_message or "")[:1000], "status": "running", "completed": False}
+        input_budget = max(1024, budget - OUTPUT_RESERVE_TOKENS)
         for round_index in range(self.max_rounds):
+            self._check_cancelled()
+            # Measure the payload that will actually be sent to the provider.
+            # The raw transcript may contain oversized tool results that fit_messages()
+            # deliberately truncates; counting those discarded characters here can
+            # incorrectly lock a chat before the fitted request is generated.
+            fitted_messages = fitted()
+            used_tokens = fixed + sum(message_tokens(item) for item in fitted_messages)
+            self._status(f"CONTEXT_USAGE:{used_tokens}:{input_budget}")
+            if used_tokens >= input_budget:
+                self._status("CONTEXT_FULL")
+                answer = "This chat has reached its context limit. Start a new chat to continue."
+                self.last_run_state = {
+                    "goal": str(user_message or "")[:1000],
+                    "status": "context_full",
+                    "completed": False,
+                    "context_full": True,
+                    "used_tokens": used_tokens,
+                    "context_budget_tokens": input_budget,
+                    "answer": answer,
+                }
+                self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
+                return answer
             self._status(THINKING_ACTIVITY)
-            response = self._generate_turn(messages, definitions, system_prompt)
+            turn_definitions = definitions
+            if focus_tools:
+                narrowed = [
+                    d for d in definitions
+                    if d.get("function", {}).get("name") in focus_tools
+                ]
+                turn_definitions = narrowed or definitions
+            response = self._generate_turn(fitted_messages, turn_definitions, system_prompt)
+            self._check_cancelled()
             if not isinstance(response, dict):
                 raise ToolLoopError("The model provider returned an invalid tool-call response.")
 
@@ -241,7 +592,57 @@ class ToolCallingLoop:
             if not raw_calls:
                 answer = content.strip()
                 if answer:
-                    return answer
+                    pending = self._unfinished_work(round_failures)
+                    missing = unmet_goals(self._goals)
+                    normalized_answer = " ".join(answer.split()).casefold()
+                    # A missing deliverable gets one extra, narrowed attempt.
+                    stall_limit = 3 if missing else 2
+                    if (
+                        pending
+                        and continuations < self.max_continuations
+                        and stalled_nudges < stall_limit
+                        and (bool(missing) or normalized_answer != last_nudged_answer)
+                        and round_index + 1 < self.max_rounds
+                    ):
+                        # Not a perfect result yet: do not accept this answer.
+                        # Discard what was streamed and send the model back to
+                        # work until the task is finished and verified.
+                        continuations += 1
+                        stalled_nudges += 1
+                        last_nudged_answer = normalized_answer
+                        round_failures = []
+                        if missing and stalled_nudges >= 2:
+                            # The model keeps talking instead of acting: offer
+                            # only the tools that finish the missing deliverable.
+                            focus_tools = goal_tools(missing)
+                        hints = " ".join(goal.hint for goal in missing)
+                        self._status("MODEL_ANSWER_RESET")
+                        messages.append({"role": "assistant", "content": answer})
+                        messages.append({"role": "user", "content": (
+                            "Your task is not finished yet. " + pending + " " + hints + " "
+                            "Keep working with your tools until every item is completed "
+                            "and verified. If an item truly cannot be done, mark it "
+                            "'failed' with update_plan and say why in your final answer. "
+                            "Do not only describe what you would do; do it."
+                        ).replace("  ", " ")})
+                        continue
+                    if missing:
+                        finished = self._finish_file_goal(user_message, messages)
+                        if finished:
+                            answer += "\n\n" + finished
+                            missing = unmet_goals(self._goals)
+                    if missing:
+                        # Never let the user believe unfinished work is done.
+                        answer += (
+                            "\n\nNote: this is not complete. " + describe_unmet(missing).capitalize() + "."
+                        )
+                    if self._unavailable:
+                        answer += (
+                            "\n\nNote: " + ", ".join(sorted(self._unavailable))
+                            + " failed repeatedly and could not be used, so this may not "
+                            "include fresh information."
+                        )
+                    return self._store_run_state(user_message, answer, missing=missing, round_failures=round_failures)
                 raise ToolLoopError("The model returned neither a final answer nor a tool call.")
 
             if content:
@@ -264,23 +665,106 @@ class ToolCallingLoop:
             thinking = response.get("thinking")
             if isinstance(thinking, str) and thinking:
                 assistant_message["thinking"] = thinking
+            provider_content = response.get("provider_content")
+            if isinstance(provider_content, list) and provider_content:
+                assistant_message["provider_content"] = provider_content
             messages.append(assistant_message)
 
-            for normalized, name, arguments, parse_error in parsed_calls:
-                if parse_error:
+            round_failures = []
+            stalled_nudges = 0  # the model is acting again, not just answering
+            active_focus = focus_tools
+            focus_tools = None
+            blocked_this_round = 0
+            dropped = len(raw_calls) - len(parsed_calls)
+            for call_number, (normalized, name, arguments, parse_error) in enumerate(parsed_calls):
+                call_key = None
+                repeat_block = None
+                if not parse_error:
+                    try:
+                        call_key = (name, json.dumps(arguments, sort_keys=True, default=str))
+                    except (TypeError, ValueError):
+                        call_key = None
+                    limit = self.TOOL_CALL_LIMITS.get(name)
+                    if active_focus and name not in active_focus and name != "update_plan":
+                        repeat_block = (
+                            f"'{name}' is not available right now: the information gathering is "
+                            f"complete. Use {', '.join(sorted(active_focus))} to finish the request."
+                        )
+                    elif limit and tool_counts.get(name, 0) >= limit:
+                        repeat_block = (
+                            f"You already used '{name}' {tool_counts[name]} times this turn, which "
+                            "is enough. Work with the results you have."
+                        )
+                    elif tool_failures.get(name, 0) >= self.MAX_TOOL_FAILURES:
+                        repeat_block = (
+                            f"'{name}' failed {tool_failures[name]} times this turn and is "
+                            "unavailable. Continue without it and say plainly what could not be done."
+                        )
+                    elif call_key is not None:
+                        if call_counts.get(call_key, 0) >= self.MAX_IDENTICAL_CALLS:
+                            repeat_block = (
+                                f"You already made this exact '{name}' call "
+                                f"{call_counts[call_key]} times this turn. Do not repeat it."
+                            )
+                        elif failure_counts.get(call_key, 0) >= self.MAX_IDENTICAL_FAILURES:
+                            repeat_block = (
+                                f"This exact '{name}' call already failed "
+                                f"{failure_counts[call_key]} times this turn. Retrying it unchanged "
+                                "will not help."
+                            )
+                if repeat_block:
+                    blocked_this_round += 1
+                    result = {
+                        "ok": False,
+                        "error": repeat_block + " Use the results you already have, change the "
+                                 "arguments, try a different tool, or answer with what you have "
+                                 "and say what is missing.",
+                    }
+                elif parse_error:
                     result = {"ok": False, "error": parse_error}
                 else:
+                    if call_key is not None:
+                        call_counts[call_key] = call_counts.get(call_key, 0) + 1
                     result = self._execute_call(
-                        name,
-                        arguments,
-                        {
-                            "message": user_message,
-                            **(self.prepare_context if isinstance(self.prepare_context, dict) else {}),
-                            "tool_history": json.dumps(messages, ensure_ascii=False),
-                            "status": self._status,
-                        },
+                        name, arguments, self._call_context(user_message, messages),
                     )
 
+                if name == "update_plan" and result.get("ok"):
+                    self._record_plan(result.get("output"))
+                failed_call = not result.get("ok") or result.get("verification") == "failed"
+                if not repeat_block and not parse_error:
+                    tool_counts[name] = tool_counts.get(name, 0) + 1
+                if failed_call and not repeat_block and not parse_error:
+                    tool_failures[name] = tool_failures.get(name, 0) + 1
+                    if tool_failures[name] >= self.MAX_TOOL_FAILURES:
+                        self._unavailable.add(name)
+                        waive_unavailable(self._goals, self._unavailable)
+                if failed_call and call_key is not None and not repeat_block:
+                    failure_counts[call_key] = failure_counts.get(call_key, 0) + 1
+                if (
+                    failed_call
+                    and not repeat_block
+                    and not _is_permanent_failure(result)
+                ):
+                    detail = result.get("error") or result.get("verification_message") or "failed"
+                    round_failures.append(f"{name}: {str(detail)[:160]}")
+                if not failed_call and not repeat_block:
+                    # Deliverable goals (research/files) are complete only when
+                    # the verifier has confirmed the result. An executed but
+                    # unverifiable call must not silently satisfy the user's goal.
+                    if result.get("verification") == "confirmed":
+                        record_goal_result(self._goals, name)
+                    self._advance_plan_after_tool(name, result)
+                if call_number == len(parsed_calls) - 1:
+                    reminder = self._reminder(user_message)
+                    if reminder:
+                        result["reminder"] = reminder
+                if dropped > 0 and call_number == len(parsed_calls) - 1:
+                    result["notice"] = (
+                        f"{dropped} additional tool call(s) in this step were not run "
+                        f"(limit {self.MAX_CALLS_PER_TURN} per step). Request them again "
+                        "if they are still needed."
+                    )
                 messages.append({
                     "role": "tool",
                     "tool_call_id": normalized["id"],
@@ -288,6 +772,28 @@ class ToolCallingLoop:
                     "content": json.dumps(result, ensure_ascii=False, default=str),
                 })
                 self._status(THINKING_ACTIVITY)
+
+            # Enough research, or a tool that is spent or unavailable: stop offering
+            # it and put only the tools that finish the request in front of the model.
+            missing_goals = unmet_goals(self._goals)
+            if missing_goals:
+                spent = set(self._unavailable)
+                spent |= {n for n, cap in self.TOOL_CALL_LIMITS.items() if tool_counts.get(n, 0) >= cap}
+                if (
+                    tool_counts.get("web_search", 0) >= self.ENOUGH_SEARCHES
+                    and any(g.key == "research" and g.satisfied for g in self._goals)
+                ):
+                    spent.add("web_search")
+                candidates = goal_tools(missing_goals) - spent
+                if spent and candidates:
+                    focus_tools = candidates
+
+            if blocked_this_round and blocked_this_round == len(parsed_calls):
+                blocked_rounds += 1
+                if blocked_rounds >= self.MAX_BLOCKED_ROUNDS:
+                    break
+            else:
+                blocked_rounds = 0
 
         self._status("Tool-call limit reached; asking the model for a concise status.")
         messages.append({
@@ -299,9 +805,30 @@ class ToolCallingLoop:
                 "unverified work succeeded."
             ),
         })
-        final = self._generate_turn(messages, definitions, system_prompt)
-        if isinstance(final, dict) and not final.get("tool_calls"):
-            text = final.get("content")
-            if isinstance(text, str) and text.strip():
-                return text.strip()
-        return "I reached the tool-call limit before completing the request. Some actions may have completed; please review the verified results before continuing."
+        try:
+            # No tools on offer: the model has to answer in words.
+            final = self._generate_turn(fitted(), [], system_prompt)
+        except Exception:
+            self._check_cancelled()
+            # Some hosted APIs reject an empty tool list when the history
+            # contains tool calls; fall back to the normal list.
+            final = self._generate_turn(fitted(), definitions, system_prompt)
+        text = ""
+        if isinstance(final, dict):
+            candidate = final.get("content")
+            if isinstance(candidate, str) and candidate.strip():
+                text = candidate.strip()
+        if not text:
+            text = (
+                "I reached the tool-call limit before completing the request. Some actions may "
+                "have completed; please review the verified results before continuing."
+            )
+            latest = self._tool_ledger(messages)
+            if latest:
+                text += "\n\nLatest tool results:\n\n" + latest[-1500:]
+        finished = self._finish_file_goal(user_message, messages)
+        if finished:
+            text += "\n\n" + finished
+        elif unmet_goals(self._goals):
+            text += "\n\nNote: this is not complete. " + describe_unmet(unmet_goals(self._goals)).capitalize() + "."
+        return self._store_run_state(user_message, text, missing=unmet_goals(self._goals), round_failures=[])

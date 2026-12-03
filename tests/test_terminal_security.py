@@ -156,5 +156,51 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertNotIn("no program named", result.lower())
 
 
+    def test_working_directory_is_confined_to_selected_workspace(self):
+        import os
+        import tempfile
+        os.makedirs(os.path.join(self.tool.projects_path, "nova-tests"), exist_ok=True)
+        expected = os.path.realpath(os.path.join(self.tool.projects_path, "nova-tests"))
+        self.assertEqual(self.tool._get_cwd("projects", "nova-tests"), expected)
+        with self.assertRaises(ValueError):
+            self.tool._get_cwd("projects", "../")
+        with self.assertRaises(ValueError):
+            self.tool._get_cwd("projects", os.path.abspath(tempfile.gettempdir()))
+
+    def test_terminal_executes_program_from_project_subfolder(self):
+        import os
+        import shutil
+        import sys
+        folder = os.path.join(self.tool.projects_path, "nova-test-run")
+        os.makedirs(folder, exist_ok=True)
+        result = self.tool.run({"command": '"' + sys.executable + '" --version',
+                                "location": "projects", "working_directory": "nova-test-run"})
+        self.assertIn(os.path.realpath(folder), result)
+        self.assertIn("STATUS: SUCCESS", result)
+
+
+    def test_windows_drive_path_is_rejected_as_non_relative_on_posix(self):
+        # ntpath.isabs must be consulted even when Nova runs on POSIX; model
+        # supplied Windows paths must not bypass the workspace boundary.
+        with self.assertRaisesRegex(ValueError, "must be relative"):
+            self.tool._get_cwd("projects", r"C:\Windows\System32")
+
+    def test_symlinked_working_directory_cannot_escape_workspace(self):
+        import os
+        import tempfile
+
+        if os.name == "nt":
+            self.skipTest("Symlink creation may require elevated Windows privileges")
+        with tempfile.TemporaryDirectory() as outside:
+            link = os.path.join(self.tool.projects_path, "outside-workspace-link")
+            try:
+                os.symlink(outside, link)
+                with self.assertRaisesRegex(ValueError, "cannot escape"):
+                    self.tool._get_cwd("projects", "outside-workspace-link")
+            finally:
+                if os.path.lexists(link):
+                    os.unlink(link)
+
+
 if __name__ == "__main__":
     unittest.main()

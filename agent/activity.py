@@ -11,6 +11,7 @@ from __future__ import annotations
 # Exact matches for every tool in the registry manifest (config/tools.json).
 TOOL_ACTIVITIES = {
     "web_search": "Searching the web",
+    "web_fetch": "Reading a webpage",
     "read_file": "Reading the file",
     "write_file": "Writing the file",
     "edit_file": "Editing the file",
@@ -22,6 +23,8 @@ TOOL_ACTIVITIES = {
     "noviqx_github_get_file": "Reading from GitHub",
     "noviqx_github_update_file": "Updating GitHub file",
     "desktop": "Controlling the desktop",
+    "spawn_subagent": "Delegating to a subagent",
+    "update_plan": "Updating the task list",
 }
 
 # Fallback prefixes for tools registered outside the manifest default set
