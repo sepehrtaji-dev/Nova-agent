@@ -1646,6 +1646,13 @@ class NovaCore:
                         tool_name, tool_input, result, verification
                     )
 
+        try:
+            context_window_tokens = getattr(self.brain, "context_window_tokens", None)
+            if not isinstance(context_window_tokens, int) or isinstance(context_window_tokens, bool) or context_window_tokens < 2048:
+                context_window_tokens = int(os.getenv("NOVA_NUM_CTX", "16384"))
+        except (TypeError, ValueError):
+            context_window_tokens = 16384
+
         loop = ToolCallingLoop(
             brain=self.brain,
             tools=self.tools,
@@ -1668,6 +1675,7 @@ class NovaCore:
             on_thought_delta=(lambda token: (self._check_cancelled(), self._status("MODEL_THOUGHT_DELTA:" + str(token)))) if self.thinking_enabled else None,
             max_rounds=getattr(self, "max_tool_rounds", 30),
             cancel_event=getattr(self, "cancel_event", None),
+            context_window_tokens=context_window_tokens,
         )
         self._status(THINKING_ACTIVITY)
         try:
@@ -1789,6 +1797,9 @@ class NovaCore:
 
         if not self._publish_context_usage():
             response = "This chat has reached its context limit. Start a new chat to continue."
+            state = getattr(self, "execution_state", None)
+            if isinstance(state, dict):
+                state["last_run_state"] = {"status": "context_full", "completed": False, "context_full": True}
             self.short_memory.add("assistant", response)
             return response
 
