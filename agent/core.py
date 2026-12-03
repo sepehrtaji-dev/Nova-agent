@@ -646,6 +646,24 @@ class NovaCore:
         if text:
             self._status("THINKING_UPDATE:" + text[:500])
 
+    def _publish_context_usage(self):
+        """Publish a conservative conversation-token estimate to the desktop UI."""
+        try:
+            from agent.context_budget import OUTPUT_RESERVE_TOKENS, message_tokens
+            messages = getattr(getattr(self, "short_memory", None), "messages", [])
+            used = sum(message_tokens(item) for item in messages if isinstance(item, dict))
+            window = getattr(getattr(self, "brain", None), "context_window_tokens", None)
+            if not isinstance(window, int) or isinstance(window, bool) or window < 2048:
+                window = int(os.getenv("NOVA_NUM_CTX", "16384"))
+            limit = max(1024, int(window) - OUTPUT_RESERVE_TOKENS)
+            self._status(f"CONTEXT_USAGE:{used}:{limit}")
+            if used >= limit:
+                self._status("CONTEXT_FULL")
+                return False
+        except Exception:
+            return True
+        return True
+
     def _conversation_context(self, max_chars=12000):
         formatter = getattr(self.short_memory, "format_for_prompt", None)
         if callable(formatter):
@@ -1768,6 +1786,11 @@ class NovaCore:
                     "status": "running",
                     "completed": False,
                 }
+
+        if not self._publish_context_usage():
+            response = "This chat has reached its context limit. Start a new chat to continue."
+            self.short_memory.add("assistant", response)
+            return response
 
         direct_diagnostics_answer = self._direct_self_diagnostics_answer(message)
         if direct_diagnostics_answer is not None:
