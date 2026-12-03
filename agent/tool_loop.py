@@ -11,7 +11,9 @@ import re
 from agent.activity import THINKING_ACTIVITY, format_activity
 from agent.cancellation import raise_if_cancelled
 from tools.task_plan import normalize_plan
-from agent.context_budget import compact_definitions, estimate_tokens, fit_messages
+from agent.context_budget import (
+    OUTPUT_RESERVE_TOKENS, compact_definitions, estimate_tokens, fit_messages, message_tokens,
+)
 from agent.goals import (
     describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals, waive_unavailable,
 )
@@ -544,8 +546,25 @@ class ToolCallingLoop:
         self._plan_steps = []
         self._thought_seen = False
         self.last_run_state = {"goal": str(user_message or "")[:1000], "status": "running", "completed": False}
+        input_budget = max(1024, budget - OUTPUT_RESERVE_TOKENS)
         for round_index in range(self.max_rounds):
             self._check_cancelled()
+            used_tokens = fixed + sum(message_tokens(item) for item in messages)
+            self._status(f"CONTEXT_USAGE:{used_tokens}:{input_budget}")
+            if used_tokens >= input_budget:
+                self._status("CONTEXT_FULL")
+                answer = "This chat has reached its context limit. Start a new chat to continue."
+                self.last_run_state = {
+                    "goal": str(user_message or "")[:1000],
+                    "status": "context_full",
+                    "completed": False,
+                    "context_full": True,
+                    "used_tokens": used_tokens,
+                    "context_budget_tokens": input_budget,
+                    "answer": answer,
+                }
+                self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
+                return answer
             self._status(THINKING_ACTIVITY)
             turn_definitions = definitions
             if focus_tools:
