@@ -2208,6 +2208,8 @@ class NovaWindow(QMainWindow):
         self.core.set_access(**access)
         self._apply_effort(self._effort)
         self.current_chat_id = str(chat_id)
+        self._context_full = False
+        self._set_context_usage(0, max(1024, int(self._settings.get("context_window_tokens", "16384") or 16384) - 1536))
         self._sync_active_agent_session()
         self._refresh_model_labels()
         self._render_current_chat()
@@ -2250,7 +2252,6 @@ class NovaWindow(QMainWindow):
         if isinstance(plan, dict) and plan.get("steps"):
             self._insert_task_plan_panel().set_plan(plan)
         self._scroll_chat_to_bottom()
-        self._context_full = False
         self._refresh_context_meter()
 
     def _add_message(self, role, text, attachments=None):
@@ -2964,6 +2965,8 @@ class NovaWindow(QMainWindow):
 
     def _finish_request(self):
         self.busy = False
+        if not bool(getattr(self, "_context_full", False)):
+            self._refresh_context_meter()
         context_available = not bool(getattr(self, "_context_full", False))
         self.input.setEnabled(context_available)
         self.send_button.setEnabled(context_available)
@@ -2984,14 +2987,16 @@ class NovaWindow(QMainWindow):
         if meter is None:
             return
         meter.set_usage(used, limit)
-        if meter._full:
-            self._context_full = True
+        self._context_full = meter._full
 
     def _refresh_context_meter(self):
         try:
             from agent.context_budget import message_tokens
             messages = getattr(getattr(self.core, "short_memory", None), "messages", [])
             used = sum(message_tokens(item) for item in messages if isinstance(item, dict))
+            meter = getattr(self, "context_meter", None)
+            if meter is not None:
+                used = max(used, int(getattr(meter, "_used", 0)))
         except Exception:
             used = 0
         try:
