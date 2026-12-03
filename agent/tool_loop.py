@@ -549,7 +549,12 @@ class ToolCallingLoop:
         input_budget = max(1024, budget - OUTPUT_RESERVE_TOKENS)
         for round_index in range(self.max_rounds):
             self._check_cancelled()
-            used_tokens = fixed + sum(message_tokens(item) for item in messages)
+            # Measure the payload that will actually be sent to the provider.
+            # The raw transcript may contain oversized tool results that fit_messages()
+            # deliberately truncates; counting those discarded characters here can
+            # incorrectly lock a chat before the fitted request is generated.
+            fitted_messages = fitted()
+            used_tokens = fixed + sum(message_tokens(item) for item in fitted_messages)
             self._status(f"CONTEXT_USAGE:{used_tokens}:{input_budget}")
             if used_tokens >= input_budget:
                 self._status("CONTEXT_FULL")
@@ -573,7 +578,7 @@ class ToolCallingLoop:
                     if d.get("function", {}).get("name") in focus_tools
                 ]
                 turn_definitions = narrowed or definitions
-            response = self._generate_turn(fitted(), turn_definitions, system_prompt)
+            response = self._generate_turn(fitted_messages, turn_definitions, system_prompt)
             self._check_cancelled()
             if not isinstance(response, dict):
                 raise ToolLoopError("The model provider returned an invalid tool-call response.")
