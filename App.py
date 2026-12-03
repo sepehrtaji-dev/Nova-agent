@@ -2767,6 +2767,7 @@ class NovaWindow(QMainWindow):
         if message == "CONTEXT_FULL":
             self._context_full = True
             self.input.setPlaceholderText("Context full — start a new chat to continue")
+            self.send_button.setToolTip("Context full. Start a new chat to continue.")
             self._set_activity("Context full — start a new chat")
             return
         if message.startswith("TASK_PLAN:"):
@@ -2975,7 +2976,7 @@ class NovaWindow(QMainWindow):
         self.send_button.setText("")
         self.send_button.setIcon(make_icon("arrow_up", BG_MAIN, 17, 2.5))
         self.send_button.setFixedSize(32, 32)
-        self.send_button.setToolTip("Send message")
+        self.send_button.setToolTip("Send message" if context_available else "Context full. Start a new chat to continue.")
         self.think_button.setEnabled(True)
         self._status_timer.stop()
         self._activity_text = ""
@@ -3007,10 +3008,15 @@ class NovaWindow(QMainWindow):
             budget = 16384
         limit = max(1024, budget - 1536)
         self._set_context_usage(used, limit)
+        if not self._context_full:
+            self.input.setPlaceholderText("Message Nova…")
+        else:
+            self.input.setPlaceholderText("Context full — start a new chat to continue")
         if not self.busy:
             available = not self._context_full
             self.input.setEnabled(available)
             self.send_button.setEnabled(available)
+            self.send_button.setToolTip("Send message" if available else "Context full. Start a new chat to continue.")
 
 
 def main():
