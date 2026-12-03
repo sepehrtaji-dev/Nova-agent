@@ -26,6 +26,7 @@ DEFAULT_SETTINGS = {
     "api_key": "",
     "effort": "medium",
     "assistant_font_size": "18",
+    "context_window_tokens": "16384",
     "remote_models": "[]",
     "active_remote_model_id": "",
     "model_instructions": "",
@@ -132,6 +133,13 @@ def apply_to_environment(settings: dict) -> dict:
     if effort not in {"off", "low", "medium", "high", "max", "novacode"}:
         effort = "medium"
     applied["NOVA_EFFORT"] = effort
+    try:
+        context_tokens = int(settings.get("context_window_tokens", "16384"))
+    except (TypeError, ValueError):
+        context_tokens = 16384
+    context_tokens = min(131072, max(4096, context_tokens))
+    applied["NOVA_NUM_CTX"] = str(context_tokens)
+    applied["NOVA_TOOL_NUM_CTX"] = str(context_tokens)
     try:
         profiles = json.loads(settings.get("remote_models", "[]") or "[]")
         if not isinstance(profiles, list):
