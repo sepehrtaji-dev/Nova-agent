@@ -738,9 +738,9 @@ class ContextUsageMeter(QToolButton):
         state = "Full — start a new chat to continue." if self._full else "Available"
         QMessageBox.information(
             self.window(), "Context window",
-            f"Estimated prompt usage: {self._used:,} tokens\\n"
-            f"Usable prompt budget: {self._limit:,} tokens\\n"
-            f"Remaining: {remaining:,} tokens\\n\\n{state}",
+            f"Estimated prompt usage: {self._used:,} tokens\n"
+            f"Usable prompt budget: {self._limit:,} tokens\n"
+            f"Remaining: {remaining:,} tokens\n\n{state}",
         )
 
     def paintEvent(self, _event):
@@ -2208,6 +2208,7 @@ class NovaWindow(QMainWindow):
         self.core.set_access(**access)
         self._apply_effort(self._effort)
         self.current_chat_id = str(chat_id)
+        self.input.setPlaceholderText("Message Nova…")
         self._context_full = False
         self._set_context_usage(0, max(1024, int(self._settings.get("context_window_tokens", "16384") or 16384) - 1536))
         self._sync_active_agent_session()
@@ -2218,6 +2219,7 @@ class NovaWindow(QMainWindow):
         if self.busy:
             return
         self._context_full = False
+        self.input.setPlaceholderText("Message Nova…")
         access = self.core.get_access()
         apply_to_environment(self._settings)
         self.core = self._create_core()
@@ -2764,7 +2766,7 @@ class NovaWindow(QMainWindow):
             return
         if message == "CONTEXT_FULL":
             self._context_full = True
-            self._set_context_usage(1, 1)
+            self.input.setPlaceholderText("Context full — start a new chat to continue")
             self._set_activity("Context full — start a new chat")
             return
         if message.startswith("TASK_PLAN:"):
