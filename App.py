@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QSpinBox,
     QStyle,
     QStyleOptionSlider,
     QTextBrowser,
@@ -705,6 +706,59 @@ class ComposerEdit(QPlainTextEdit):
         self.fit_height()
 
 
+class ContextUsageMeter(QToolButton):
+    """Compact circular indicator for the active chat's prompt-token budget."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._used = 0
+        self._limit = 1
+        self._percent = 0
+        self._full = False
+        self.setFixedSize(38, 38)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAutoRaise(True)
+        self.setToolTip("Estimated context usage")
+        self.clicked.connect(self._show_details)
+
+    def set_usage(self, used, limit):
+        self._used = max(0, int(used or 0))
+        self._limit = max(1, int(limit or 1))
+        self._percent = min(100, int(round(self._used * 100 / self._limit)))
+        self._full = self._used >= self._limit
+        remaining = max(0, self._limit - self._used)
+        self.setToolTip(
+            f"Context prompt budget: {self._used:,} / {self._limit:,} tokens "
+            f"({self._percent}%). {remaining:,} tokens remaining."
+        )
+        self.update()
+
+    def _show_details(self):
+        remaining = max(0, self._limit - self._used)
+        state = "Full — start a new chat to continue." if self._full else "Available"
+        QMessageBox.information(
+            self.window(), "Context window",
+            f"Estimated prompt usage: {self._used:,} tokens\\n"
+            f"Usable prompt budget: {self._limit:,} tokens\\n"
+            f"Remaining: {remaining:,} tokens\\n\\n{state}",
+        )
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        ring = self.rect().adjusted(5, 5, -5, -5)
+        track = QPen(QColor(BORDER), 3, Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(track)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(ring)
+        color = "#ef4444" if self._percent >= 90 else "#f59e0b" if self._percent >= 70 else ACCENT
+        arc = QPen(QColor(color), 3, Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(arc)
+        painter.drawArc(ring, 90 * 16, -int(360 * 16 * self._percent / 100))
+        painter.setPen(QColor(TEXT))
+        painter.drawText(self.rect(), Qt.AlignCenter, str(self._percent))
+
+
 class _PulseDot(QWidget):
     """Painted indicator dot for the Thinking panel.
 
@@ -1295,6 +1349,25 @@ class ModelSettingsDialog(QDialog):
         remote_actions.addWidget(add_remote)
         remote_actions.addWidget(remove_remote)
         layout.addLayout(remote_actions)
+
+        context_title = QLabel("CONTEXT WINDOW")
+        context_title.setStyleSheet(f"color: {ACCENT}; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; padding-top: 12px;")
+        layout.addWidget(context_title)
+        self.context_window_spin = QSpinBox()
+        self.context_window_spin.setRange(4096, 131072)
+        self.context_window_spin.setSingleStep(1024)
+        self.context_window_spin.setSuffix(" tokens")
+        try:
+            self.context_window_spin.setValue(max(4096, min(131072, int(settings.get("context_window_tokens", "16384")))))
+        except (TypeError, ValueError):
+            self.context_window_spin.setValue(16384)
+        self.context_window_spin.setStyleSheet(f"QSpinBox {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 8px 10px; min-height: 22px; }} QSpinBox:focus {{ border: 1px solid {ACCENT}; }}")
+        context_note = QLabel("Maximum prompt context for this chat. A new chat is required after the current context budget is full. Local Ollama uses this value as num_ctx.")
+        context_note.setWordWrap(True)
+        context_note.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; border: none; background: transparent;")
+        layout.addWidget(self._labelled("Context window size", self.context_window_spin))
+        layout.addWidget(context_note)
+
         instructions_title = QLabel("MODEL INSTRUCTIONS")
         instructions_title.setStyleSheet(f"color: {ACCENT}; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; padding-top: 12px;")
         layout.addWidget(instructions_title)
@@ -1364,7 +1437,7 @@ class ModelSettingsDialog(QDialog):
         """)
         tab_pages = {}
         tab_layouts = {}
-        for key, label in (("models", "Models"), ("instructions", "Instructions"), ("profile", "Profile"), ("appearance", "Appearance")):
+        for key, label in (("models", "Models"), ("context", "Context"), ("instructions", "Instructions"), ("profile", "Profile"), ("appearance", "Appearance")):
             page = QWidget()
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(16, 14, 16, 16)
@@ -1375,6 +1448,7 @@ class ModelSettingsDialog(QDialog):
 
         active_page = "models"
         markers = {
+            "CONTEXT WINDOW": "context",
             "MODEL INSTRUCTIONS": "instructions",
             "YOUR INFO": "profile",
             "ASSISTANT TEXT SIZE": "appearance",
@@ -1454,6 +1528,7 @@ class ModelSettingsDialog(QDialog):
             "api_model": str(active_profile.get("model") or self.api_model.text().strip()),
             "api_key": str(active_profile.get("api_key") or typed_key or self._existing_key),
             "assistant_font_size": str(self.font_slider.value()),
+            "context_window_tokens": str(self.context_window_spin.value()),
             "remote_models": json.dumps(self._remote_profiles, ensure_ascii=False),
             "active_remote_model_id": active_id,
             "model_instructions": self.model_instructions.toPlainText().strip(),
@@ -1527,6 +1602,7 @@ class NovaWindow(QMainWindow):
         self.worker = None
         self._active_workers = set()
         self.busy = False
+        self._context_full = False
         self.thinking_panel = None
         self.task_plan_panel = None
         self.thinking_enabled = False
@@ -1844,6 +1920,10 @@ class NovaWindow(QMainWindow):
         self.think_button.setFixedHeight(32)
         controls.addWidget(self.think_button)
 
+        self.context_meter = ContextUsageMeter()
+        self.context_meter.set_usage(0, max(1024, int(self._settings.get("context_window_tokens", "16384") or 16384) - 1536))
+        controls.addWidget(self.context_meter)
+
         controls.addStretch()
 
         self.model_selector.setMinimumHeight(32)
@@ -2135,6 +2215,7 @@ class NovaWindow(QMainWindow):
     def _new_chat(self):
         if self.busy:
             return
+        self._context_full = False
         access = self.core.get_access()
         apply_to_environment(self._settings)
         self.core = self._create_core()
@@ -2142,6 +2223,7 @@ class NovaWindow(QMainWindow):
         self._apply_effort(self._effort)
         self.current_chat_id = None
         self.core.short_memory.messages = []
+        self._set_context_usage(0, max(1024, int(self._settings.get("context_window_tokens", "16384") or 16384) - 1536))
         self._sync_active_agent_session()
         self._refresh_model_labels()
         self._refresh_chat_history()
@@ -2168,6 +2250,8 @@ class NovaWindow(QMainWindow):
         if isinstance(plan, dict) and plan.get("steps"):
             self._insert_task_plan_panel().set_plan(plan)
         self._scroll_chat_to_bottom()
+        self._context_full = False
+        self._refresh_context_meter()
 
     def _add_message(self, role, text, attachments=None):
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
@@ -2591,6 +2675,9 @@ class NovaWindow(QMainWindow):
         return "\n\n".join(parts)
 
     def _send(self):
+        if getattr(self, "_context_full", False):
+            QMessageBox.information(self, "Context window full", "This chat has reached its context limit. Start a new chat to continue.")
+            return
         if self.busy:
             self._stop_generation()
             return
@@ -2667,6 +2754,18 @@ class NovaWindow(QMainWindow):
 
     def _on_status(self, message):
         message = str(message)
+        if message.startswith("CONTEXT_USAGE:"):
+            try:
+                _, used, limit = message.split(":", 2)
+                self._set_context_usage(int(used), int(limit))
+            except (TypeError, ValueError):
+                pass
+            return
+        if message == "CONTEXT_FULL":
+            self._context_full = True
+            self._set_context_usage(1, 1)
+            self._set_activity("Context full — start a new chat")
+            return
         if message.startswith("TASK_PLAN:"):
             try:
                 plan = json.loads(message[len("TASK_PLAN:"):])
@@ -2865,8 +2964,9 @@ class NovaWindow(QMainWindow):
 
     def _finish_request(self):
         self.busy = False
-        self.input.setEnabled(True)
-        self.send_button.setEnabled(True)
+        context_available = not bool(getattr(self, "_context_full", False))
+        self.input.setEnabled(context_available)
+        self.send_button.setEnabled(context_available)
         self.send_button.setText("")
         self.send_button.setIcon(make_icon("arrow_up", BG_MAIN, 17, 2.5))
         self.send_button.setFixedSize(32, 32)
@@ -2876,7 +2976,34 @@ class NovaWindow(QMainWindow):
         self._activity_text = ""
         self._answer_started = False
         self.status_row.hide()
-        self.input.setFocus()
+        if context_available:
+            self.input.setFocus()
+
+    def _set_context_usage(self, used, limit):
+        meter = getattr(self, "context_meter", None)
+        if meter is None:
+            return
+        meter.set_usage(used, limit)
+        if meter._full:
+            self._context_full = True
+
+    def _refresh_context_meter(self):
+        try:
+            from agent.context_budget import message_tokens
+            messages = getattr(getattr(self.core, "short_memory", None), "messages", [])
+            used = sum(message_tokens(item) for item in messages if isinstance(item, dict))
+        except Exception:
+            used = 0
+        try:
+            budget = int(self._settings.get("context_window_tokens", "16384"))
+        except (TypeError, ValueError):
+            budget = 16384
+        limit = max(1024, budget - 1536)
+        self._set_context_usage(used, limit)
+        if not self.busy:
+            available = not self._context_full
+            self.input.setEnabled(available)
+            self.send_button.setEnabled(available)
 
 
 def main():
