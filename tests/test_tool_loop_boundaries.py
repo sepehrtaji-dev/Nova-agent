@@ -146,5 +146,27 @@ class ToolLoopBoundaryTests(unittest.TestCase):
             loop.run("Do a task", system_prompt="test")
 
 
+    def test_context_budget_full_stops_before_model_call(self):
+        registry = ToolRegistry()
+        register(registry, "safe_tool", lambda _payload: "ok")
+        brain = ScriptedBrain([])
+        statuses = []
+        loop = ToolCallingLoop(
+            brain, registry, ConfirmingVerifier(), {"safe_tool"},
+            status=statuses.append, context_window_tokens=4096,
+        )
+
+        answer = loop.run("x" * 10000, system_prompt="test")
+
+        self.assertIn("context limit", answer.lower())
+        self.assertEqual(brain.messages_seen, [])
+        self.assertEqual(loop.last_run_state["status"], "context_full")
+        self.assertTrue(loop.last_run_state["context_full"])
+        self.assertIn("CONTEXT_FULL", statuses)
+        usage = next(item for item in statuses if item.startswith("CONTEXT_USAGE:"))
+        _, used, limit = usage.split(":")
+        self.assertGreaterEqual(int(used), int(limit))
+
+
 if __name__ == "__main__":
     unittest.main()
