@@ -98,7 +98,7 @@ the agent's instructions.
 
 The installation must be granted the relevant permissions for the features in
 use. At minimum, configure repository **Metadata: read**, **Contents: read/write**,
-**Issues: read/write**, **Pull requests: read/write**, and **Actions: read**.
+**Issues: read/write**, **Pull requests: read/write**, **Actions: read**, **Checks: read**, and **Commit statuses: read**.
 Add **Actions: write** for workflow dispatch/rerun/cancel; **Dependabot alerts:
 read**, **Code scanning alerts: read**, and **Secret scanning alerts: read**
 for security findings; and **Administration: read** for collaborator
