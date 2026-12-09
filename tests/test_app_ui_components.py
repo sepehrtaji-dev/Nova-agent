@@ -70,6 +70,33 @@ class AppUIComponentTests(unittest.TestCase):
         self.assertGreaterEqual(label.height(), wide_height)
         label.deleteLater()
 
+    def test_markdown_label_keeps_full_document_height_after_parent_resize(self):
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        content = "<p>" + ("A long response paragraph with wrapping text. " * 35) + "</p>"
+        label = MarkdownLabel(content)
+        layout.addWidget(label)
+        host.resize(360, 260)
+        host.show()
+        for _ in range(4):
+            self.app.processEvents()
+        narrow_height = label.height()
+        document_height = label.document().documentLayout().documentSize().height()
+        self.assertGreaterEqual(narrow_height + 1, document_height)
+
+        host.resize(720, 260)
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertLess(label.height(), narrow_height)
+        self.assertGreaterEqual(
+            label.height() + 1,
+            label.document().documentLayout().documentSize().height(),
+        )
+        host.close()
+        host.deleteLater()
+
     def test_effort_slider_animation_property_is_registered(self):
         slider = EffortSlider()
         slider.setRange(0, 5)
