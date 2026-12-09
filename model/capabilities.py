@@ -93,7 +93,7 @@ def anthropic_model_capabilities(model):
         "claude-fable-5-2", "claude-mythos-5-2",
         "claude-fable-5-1", "claude-mythos-5-1",
         "claude-fable-5", "claude-mythos-5",
-        "claude-opus-5-5",
+        "claude-opus-5-5", "claude-sonnet-5-5",
     )
     always_on = any(name == prefix or name.startswith(prefix + "-")
                     for prefix in always_on_prefixes)
@@ -107,16 +107,29 @@ def anthropic_model_capabilities(model):
         "claude-opus-4-8", "claude-opus-4-7",
     )
     if any(name == prefix or name.startswith(prefix + "-") for prefix in five_level):
-        levels = EFFORT_ORDER
+        # Claude's documented adaptive-effort enum is low/medium/high/xhigh/max.
+        # "none" is an OpenAI-specific value and must never leak into this menu.
+        levels = ("low", "medium", "high", "xhigh", "max")
     elif name.startswith(("claude-opus-4-6", "claude-sonnet-4-6")):
         # max is documented for 4.6; xhigh is not.
         levels = ("low", "medium", "high", "max")
     else:
         return _result(source="anthropic:model-id")
 
+    default_effort = (
+        "high"
+        if name.startswith((
+            "claude-fable-", "claude-mythos-", "claude-sonnet-5-5",
+            "claude-opus-5", "claude-sonnet-5",
+        ))
+        else "medium"
+    )
+    if name.startswith(("claude-opus-5-5", "claude-haiku-5-5")):
+        default_effort = "medium"
     return _result(
         supports_thinking=True,
         effort_levels=levels,
+        default_effort=default_effort,
         source="anthropic:official-model-matrix",
         can_disable_thinking=not always_on,
         summary_channel=True,
@@ -139,10 +152,15 @@ def openai_compatible_model_capabilities(model, supported_parameters=None, base_
     short_name = name.split("/")[-1]
 
     documented_levels = {
+        # Model-page enums, not one generic OpenAI preset.
         "gpt-6.2-astra": ("low", "medium", "high", "xhigh", "max"),
         "gpt-6.2-sol": ("low", "medium", "high", "xhigh", "max"),
+        "gpt-6.1-sol": ("low", "medium", "high", "xhigh", "max"),
         "gpt-6.1-terra": ("none", "low", "medium", "high", "xhigh", "max"),
+        "gpt-6-sol": ("none", "low", "medium", "high", "xhigh", "max"),
         "gpt-6-luna": ("none", "low", "medium", "high", "xhigh", "max"),
+        "gpt-5.6": ("none", "low", "medium", "high", "xhigh", "max"),
+        "gpt-5.5": ("none", "low", "medium", "high", "xhigh"),
     }
     for model_id, levels in documented_levels.items():
         if short_name == model_id or short_name.startswith(model_id + "-"):
@@ -172,22 +190,8 @@ def openai_compatible_model_capabilities(model, supported_parameters=None, base_
             summary_channel=bool({"reasoning", "include_reasoning", "reasoning_summary"} & params),
         )
 
-    # Older, well-known reasoning families are recognized as binary reasoning
-    # models; no model-specific effort choices are inferred for them.
-    if re.match(r"^(?:o1|o3|o4)(?:-|$)", short_name):
-        return _result(
-            supports_thinking=True,
-            source="openai:known-reasoning-family",
-            can_disable_thinking=True,
-            summary_channel=False,
-        )
-    if short_name in {"deepseek-reasoner", "deepseek-r1"}:
-        return _result(
-            supports_thinking=True,
-            source="remote:known-reasoning-model",
-            can_disable_thinking=False,
-            summary_channel=False,
-        )
+    # Other model families are enabled only when the endpoint itself declares
+    # reasoning support in its model metadata.
     return _result(source="remote:model-capabilities-unverified")
 
 
