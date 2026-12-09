@@ -536,6 +536,8 @@ class ModelCapabilityWorker(QThread):
         self.core = core
 
     def run(self):
+        import urllib.request
+
         capabilities = {
             "supports_thinking": False,
             "effort_levels": (),
@@ -1685,8 +1687,9 @@ class NovaWindow(QMainWindow):
         self._settings = load_settings()
         self._backend_error = ""
         self._effort = str(self._settings.get("effort") or "medium")
-        if self._effort not in EFFORT_LEVELS:
-            self._effort = "medium"
+        self._model_capabilities = {}
+        self._model_capability_cache = {}
+        self._model_capability_workers = set()
         apply_to_environment(self._settings)
 
         self.core = self._create_core()
@@ -1735,6 +1738,7 @@ class NovaWindow(QMainWindow):
         self._remote_model_catalog = {}
         self._remote_model_discovery_worker = None
         self._start_model_discovery()
+        self._probe_model_capabilities()
 
     def closeEvent(self, event):
         workers = list(getattr(self, "_active_workers", set()))
@@ -1750,7 +1754,12 @@ class NovaWindow(QMainWindow):
                 )
                 event.ignore()
                 return
-        for discovery_worker in (self._model_discovery_worker, self._remote_model_discovery_worker):
+        discovery_workers = [
+            self._model_discovery_worker,
+            self._remote_model_discovery_worker,
+            *list(self._model_capability_workers),
+        ]
+        for discovery_worker in discovery_workers:
             if discovery_worker is not None and discovery_worker.isRunning():
                 if not discovery_worker.wait(4500):
                     event.ignore()
@@ -2011,13 +2020,15 @@ class NovaWindow(QMainWindow):
         self.think_button = QPushButton("Think")
         self.think_button.setCheckable(True)
         self.think_button.setChecked(False)
-        self.think_button.setToolTip("Show a concise, model-generated reasoning summary")
+        self.think_button.setEnabled(False)
+        self.think_button.setToolTip("Checking whether this model supports reasoning…")
         self.think_button.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {TEXT_MUTED}; border: 1px solid {BORDER}; border-radius: 8px; padding: 0 11px; font-size: 11px; font-weight: 600; }}"
             f"QPushButton:checked {{ background: {BG_INPUT}; color: {ACCENT}; border-color: {ACCENT}; }}"
             f"QPushButton:disabled {{ color: {TEXT_MUTED}; border-color: {BORDER}; }}"
         )
         self.think_button.setFixedHeight(32)
+        self.think_button.toggled.connect(self._on_think_toggled)
         controls.addWidget(self.think_button)
 
         self.context_meter = ContextUsageMeter()
@@ -2079,20 +2090,28 @@ class NovaWindow(QMainWindow):
         apply_application_theme(QApplication.instance())
 
     def _refresh_model_labels(self):
-        brain = getattr(self.core, "brain", None)
+        from model.capabilities import effort_label, supported_effort_levels
+        wrapped = getattr(self.core, "brain", None)
+        brain = getattr(wrapped, "brain", wrapped)
         model = str(getattr(brain, "model", "") or "model")
         remote = self._settings.get("provider") == "remote"
         provider = "API" if remote else "LOCAL"
-        self.model_selector.setText(f"◈  {model}  ·  {provider}   /   {EFFORT_LABELS[EFFORT_LEVELS.index(self._effort)]}  ▾")
+        levels = supported_effort_levels(self._model_capabilities)
+        current_effort = effort_label(self._effort) if self._effort in levels else "Default"
+        self.model_selector.setText(f"◈  {model}  ·  {provider}   /   {current_effort}  ▾")
         provider_name = "Remote API" if remote else "Local Ollama"
         self.model_selector.setToolTip(
             f"Provider: {provider_name}\\nModel: {model}\\n"
-            f"Effort: {self._effort.title()}\\n\\n{summarise_backend(self._settings)}"
+            f"Effort: {current_effort}\\n\\n{summarise_backend(self._settings)}"
         )
 
     def _apply_effort(self, name):
-        if name not in EFFORT_LEVELS:
-            return
+        from model.capabilities import supported_effort_levels
+        levels = supported_effort_levels(self._model_capabilities)
+        if name not in levels:
+            default = str(self._model_capabilities.get("default_effort") or "").casefold()
+            name = default if default in levels else ("medium" if "medium" in levels else (levels[0] if levels else "off"))
+        self._effort = name
         os.environ["NOVA_EFFORT"] = name
         setter = getattr(self.core, "set_effort", None)
         if callable(setter):
@@ -2107,11 +2126,115 @@ class NovaWindow(QMainWindow):
                 pass
 
     def _on_effort_changed(self, name):
+        from model.capabilities import supported_effort_levels
+        if name not in supported_effort_levels(self._model_capabilities):
+            return
         self._effort = name
         self._settings["effort"] = name
         self._apply_effort(name)
         save_settings(self._settings)
         self._refresh_model_labels()
+
+    def _model_capability_key(self, core):
+        wrapped = getattr(core, "brain", None)
+        brain = getattr(wrapped, "brain", wrapped)
+        return (
+            type(brain).__name__,
+            str(getattr(brain, "model", "") or "").casefold(),
+            str(getattr(brain, "base_url", "") or "").rstrip("/").casefold(),
+        )
+
+    def _refresh_thinking_control(self):
+        if not hasattr(self, "think_button"):
+            return
+        supported = bool(self._model_capabilities.get("supports_thinking"))
+        if not supported and self.think_button.isChecked():
+            self.think_button.blockSignals(True)
+            self.think_button.setChecked(False)
+            self.think_button.blockSignals(False)
+            self.thinking_enabled = False
+            setter = getattr(self.core, "set_thinking_enabled", None)
+            if callable(setter):
+                setter(False)
+        self.think_button.setEnabled(supported and not self.busy)
+        if not supported:
+            self.think_button.setToolTip(
+                "Think is unavailable: this model has not advertised native reasoning support."
+            )
+        elif self._model_capabilities.get("summary_channel"):
+            self.think_button.setToolTip("Enable this model's supported reasoning/summary channel.")
+        else:
+            self.think_button.setToolTip(
+                "This model supports reasoning, but the provider may not return a user-facing summary."
+            )
+
+    def _apply_model_capabilities(self, core, capabilities):
+        if core is not self.core:
+            return
+        from model.capabilities import supported_effort_levels
+        capabilities = dict(capabilities or {})
+        self._model_capability_cache[self._model_capability_key(core)] = capabilities
+        self._model_capabilities = capabilities
+        capability_setter = getattr(getattr(core, "brain", None), "set_model_capabilities", None)
+        if callable(capability_setter):
+            try:
+                capability_setter(capabilities)
+            except Exception:
+                pass
+        levels = supported_effort_levels(capabilities)
+        preferred = str(self._settings.get("effort") or self._effort).casefold()
+        default = str(capabilities.get("default_effort") or "").casefold()
+        if levels:
+            self._effort = preferred if preferred in levels else (
+                default if default in levels else ("medium" if "medium" in levels else levels[0])
+            )
+        else:
+            self._effort = "off"
+        self._settings["effort"] = self._effort
+        self._apply_effort(self._effort)
+        save_settings(self._settings)
+        self._refresh_thinking_control()
+        self._refresh_model_labels()
+
+    def _on_model_capabilities_ready(self, core, capabilities):
+        key = self._model_capability_key(core)
+        self._model_capability_cache[key] = dict(capabilities or {})
+        if core is self.core:
+            self._apply_model_capabilities(core, capabilities)
+
+    def _probe_model_capabilities(self):
+        core = self.core
+        if core is None:
+            return
+        key = self._model_capability_key(core)
+        self._model_capabilities = {}
+        self._refresh_thinking_control()
+        cached = self._model_capability_cache.get(key)
+        if cached is not None:
+            self._apply_model_capabilities(core, cached)
+            return
+        worker = ModelCapabilityWorker(core, self)
+        self._model_capability_workers.add(worker)
+        worker.capabilities_ready.connect(self._on_model_capabilities_ready)
+        worker.finished.connect(
+            lambda current=worker: self._model_capability_workers.discard(current)
+        )
+        worker.start()
+
+    def _on_think_toggled(self, checked):
+        supported = bool(self._model_capabilities.get("supports_thinking"))
+        if checked and not supported:
+            self.think_button.blockSignals(True)
+            self.think_button.setChecked(False)
+            self.think_button.blockSignals(False)
+            return
+        setter = getattr(self.core, "set_thinking_enabled", None)
+        enabled = bool(setter(checked)) if callable(setter) else False
+        self.thinking_enabled = enabled
+        if enabled != bool(checked):
+            self.think_button.blockSignals(True)
+            self.think_button.setChecked(enabled)
+            self.think_button.blockSignals(False)
 
     def _animate_status(self):
         if not self.busy:
@@ -2176,6 +2299,7 @@ class NovaWindow(QMainWindow):
         self._refresh_attachment_preview()
         self._refresh_chat_history()
         self._render_current_chat()
+        self._probe_model_capabilities()
 
     def _install_agent_tab_close_button(self, index):
         """Install a close control with a real inset from the tab's right edge.
@@ -2276,6 +2400,7 @@ class NovaWindow(QMainWindow):
         self._refresh_attachment_preview()
         self._refresh_chat_history()
         self._render_current_chat()
+        self._probe_model_capabilities()
 
     def _on_agent_tab_moved(self, from_index, to_index):
         if from_index == to_index:
@@ -2303,6 +2428,7 @@ class NovaWindow(QMainWindow):
         self._sync_active_agent_session()
         self._refresh_model_labels()
         self._render_current_chat()
+        self._probe_model_capabilities()
 
     def _new_chat(self):
         if self.busy:
@@ -2321,6 +2447,7 @@ class NovaWindow(QMainWindow):
         self._refresh_model_labels()
         self._refresh_chat_history()
         self._render_current_chat()
+        self._probe_model_capabilities()
 
     def _render_current_chat(self):
         self.task_plan_panel = None
@@ -2472,7 +2599,13 @@ class NovaWindow(QMainWindow):
         if self.busy:
             return
         menu = QMenu(self)
-        menu.setMinimumWidth(390)
+        menu.setMinimumWidth(430)
+        menu.setStyleSheet(f"""
+            QMenu {{ background: {BG_PANEL}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 10px; padding: 7px; }}
+            QMenu::item {{ padding: 8px 12px; border-radius: 6px; }}
+            QMenu::item:selected {{ background: {BG_HOVER}; color: {TEXT}; }}
+            QMenu::separator {{ height: 1px; background: {BORDER}; margin: 5px 8px; }}
+        """)
         remote = self._settings.get("provider") == "remote"
         
         installed = list(getattr(self, "_installed_models", []) or [])
@@ -2482,9 +2615,9 @@ class NovaWindow(QMainWindow):
 
         search_action = QWidgetAction(menu)
         search_box = QLineEdit()
-        search_box.setPlaceholderText("Search available models…")
+        search_box.setPlaceholderText("Search models…")
         search_box.setClearButtonEnabled(True)
-        search_box.setStyleSheet(f"QLineEdit {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 7px; padding: 7px 9px; min-width: 260px; }}")
+        search_box.setStyleSheet(f"QLineEdit {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 8px; padding: 8px 11px; min-width: 300px; }}")
         search_action.setDefaultWidget(search_box)
         menu.addAction(search_action)
         menu.addSection("INSTALLED LOCAL MODELS")
@@ -2536,32 +2669,40 @@ class NovaWindow(QMainWindow):
         search_box.textChanged.connect(filter_model_actions)
         menu.aboutToShow.connect(search_box.setFocus)
 
-        menu.addSeparator()
-        effort_action = QWidgetAction(menu)
-        effort_panel = QWidget(menu)
-        effort_panel.setAttribute(Qt.WA_TranslucentBackground, True)
-        effort_panel.setAutoFillBackground(False)
-        effort_panel.setStyleSheet("background: transparent; border: none;")
-        effort_layout = QVBoxLayout(effort_panel)
-        effort_layout.setContentsMargins(14, 8, 14, 12)
-        effort_layout.setSpacing(7)
-        effort_head = QHBoxLayout()
-        effort_title = QLabel("EFFORT")
-        effort_title.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1px;")
-        effort_head.addWidget(effort_title)
-        effort_head.addStretch(1)
-        current_effort = QLabel(EFFORT_LABELS[EFFORT_LEVELS.index(self._effort)])
-        current_effort.setStyleSheet(f"color: {ACCENT}; font-weight: 700;")
-        effort_head.addWidget(current_effort)
-        effort_layout.addLayout(effort_head)
-        popup_effort = EffortSelector()
-        popup_effort.set_value(self._effort)
-        popup_effort.changed.connect(self._on_effort_changed)
-        popup_effort.changed.connect(lambda value: current_effort.setText(EFFORT_LABELS[EFFORT_LEVELS.index(value)]))
-        popup_effort.changed.connect(lambda value: self.model_selector.setText(self.model_selector.text().rsplit("/", 1)[0].strip() + f"   /   {EFFORT_LABELS[EFFORT_LEVELS.index(value)]}  ▾"))
-        effort_layout.addWidget(popup_effort)
-        effort_action.setDefaultWidget(effort_panel)
-        menu.addAction(effort_action)
+        from model.capabilities import effort_label, supported_effort_levels
+        levels = supported_effort_levels(self._model_capabilities)
+        if levels:
+            menu.addSeparator()
+            effort_action = QWidgetAction(menu)
+            effort_panel = QWidget(menu)
+            effort_panel.setAttribute(Qt.WA_TranslucentBackground, True)
+            effort_panel.setAutoFillBackground(False)
+            effort_panel.setStyleSheet("background: transparent; border: none;")
+            effort_layout = QVBoxLayout(effort_panel)
+            effort_layout.setContentsMargins(14, 8, 14, 12)
+            effort_layout.setSpacing(7)
+            effort_head = QHBoxLayout()
+            effort_title = QLabel("EFFORT")
+            effort_title.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1px;")
+            effort_head.addWidget(effort_title)
+            effort_head.addStretch(1)
+            current_value = self._effort if self._effort in levels else levels[0]
+            current_effort = QLabel(effort_label(current_value))
+            current_effort.setStyleSheet(f"color: {ACCENT}; font-weight: 700;")
+            effort_head.addWidget(current_effort)
+            effort_layout.addLayout(effort_head)
+            popup_effort = EffortSelector(levels=levels)
+            popup_effort.set_value(current_value)
+            popup_effort.changed.connect(self._on_effort_changed)
+            popup_effort.changed.connect(lambda value: current_effort.setText(effort_label(value)))
+            popup_effort.changed.connect(self._refresh_model_labels)
+            effort_layout.addWidget(popup_effort)
+            effort_action.setDefaultWidget(effort_panel)
+            menu.addAction(effort_action)
+        else:
+            menu.addSection("EFFORT")
+            unavailable = menu.addAction("No adjustable effort levels published by this model")
+            unavailable.setEnabled(False)
         menu.addSeparator()
         menu.addAction("Refresh local models").triggered.connect(self._start_model_discovery)
         menu.addAction("Refresh remote model catalogs").triggered.connect(self._start_remote_model_discovery)
@@ -2573,6 +2714,14 @@ class NovaWindow(QMainWindow):
         anchor = anchor or self.model_selector
         menu.ensurePolished()
         menu.adjustSize()
+        menu.setWindowOpacity(0.94)
+        menu_fade = QPropertyAnimation(menu, b"windowOpacity", menu)
+        menu_fade.setDuration(125)
+        menu_fade.setStartValue(0.94)
+        menu_fade.setEndValue(1.0)
+        menu_fade.setEasingCurve(QEasingCurve.OutCubic)
+        menu.aboutToShow.connect(menu_fade.start)
+        self._model_menu_animation = menu_fade
         anchor_top = anchor.mapToGlobal(QPoint(0, 0))
         desired = QPoint(anchor_top.x(), anchor_top.y() - menu.sizeHint().height())
         screen = QApplication.screenAt(anchor_top)
@@ -2606,6 +2755,7 @@ class NovaWindow(QMainWindow):
         if self._rebuild_core():
             self._refresh_model_labels()
             self._render_current_chat()
+            self._probe_model_capabilities()
 
     def _select_model(self, name):
         if self.busy or not name:
@@ -2617,6 +2767,7 @@ class NovaWindow(QMainWindow):
         save_settings(self._settings)
         if self._rebuild_core():
             self._refresh_model_labels()
+            self._probe_model_capabilities()
 
     def _open_model_settings(self):
         if self.busy:
@@ -2666,6 +2817,7 @@ class NovaWindow(QMainWindow):
         apply_to_environment(self._settings)
         if self._rebuild_core():
             self._refresh_model_labels()
+            self._probe_model_capabilities()
         self._render_current_chat()
         self._close_model_settings()
 
@@ -2803,10 +2955,13 @@ class NovaWindow(QMainWindow):
         self._set_activity("Thinking")
 
         self._apply_effort(self._effort)
-        self.thinking_enabled = self.think_button.isChecked()
+        requested_thinking = self.think_button.isChecked()
         setter = getattr(self.core, "set_thinking_enabled", None)
-        if callable(setter):
-            setter(self.thinking_enabled)
+        self.thinking_enabled = bool(setter(requested_thinking)) if callable(setter) else False
+        if self.thinking_enabled != requested_thinking:
+            self.think_button.blockSignals(True)
+            self.think_button.setChecked(self.thinking_enabled)
+            self.think_button.blockSignals(False)
         self.think_button.setEnabled(False)
         self.thinking_panel = None
         # The panel mounts lazily on the first MODEL_THOUGHT_START — i.e. when
@@ -3066,7 +3221,7 @@ class NovaWindow(QMainWindow):
         self.send_button.setIcon(make_icon("arrow_up", BG_MAIN, 17, 2.5))
         self.send_button.setFixedSize(32, 32)
         self.send_button.setToolTip("Send message" if context_available else "Context full. Start a new chat to continue.")
-        self.think_button.setEnabled(True)
+        self._refresh_thinking_control()
         self._status_timer.stop()
         self._activity_text = ""
         self._answer_started = False
@@ -3086,9 +3241,8 @@ class NovaWindow(QMainWindow):
             from agent.context_budget import message_tokens
             messages = getattr(getattr(self.core, "short_memory", None), "messages", [])
             used = sum(message_tokens(item) for item in messages if isinstance(item, dict))
-            meter = getattr(self, "context_meter", None)
-            if meter is not None:
-                used = max(used, int(getattr(meter, "_used", 0)))
+            # The meter widget is shared, but its source is only the active
+            # Core's conversation memory. Never carry another chat's value.
         except Exception:
             used = 0
         try:
