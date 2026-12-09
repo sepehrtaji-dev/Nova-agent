@@ -114,6 +114,7 @@ class TestNoviqXAuth(unittest.TestCase):
             "target_type": "User",
             "repository_selection": "selected",
             "account": {
+                "id": 313437808,
                 "login": "sepehrtaji-dev",
                 "type": "User",
                 "html_url": "https://github.com/sepehrtaji-dev",
@@ -136,6 +137,7 @@ class TestNoviqXAuth(unittest.TestCase):
         self.assertEqual(calls[0].headers["Authorization"], "Bearer short-lived-app-jwt")
         self.assertEqual(result["identity_type"], "github_app_installation")
         self.assertEqual(result["app"]["bot_login"], "noviqx[bot]")
+        self.assertEqual(result["installation"]["account"]["id"], 313437808)
         self.assertEqual(result["installation"]["account"]["login"], "sepehrtaji-dev")
         self.assertEqual(result["installation"]["permissions"]["contents"], "write")
 
