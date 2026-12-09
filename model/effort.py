@@ -50,7 +50,8 @@ class EffortAwareBrain:
             self.thinking_enabled = False
         levels = supported_effort_levels(capabilities)
         if self.effort not in {"off", *levels}:
-            self.effort = "medium" if "medium" in levels else (levels[0] if levels else "off")
+            default = str(capabilities.get("default_effort") or "").casefold()
+            self.effort = default if default in levels else ("medium" if "medium" in levels else (levels[0] if levels else "off"))
 
     def supports_thinking(self):
         return bool(self.get_model_capabilities().get("supports_thinking"))
@@ -58,7 +59,7 @@ class EffortAwareBrain:
     def set_thinking_enabled(self, enabled):
         # The UI toggle is not allowed to force an unsupported parameter onto
         # an unknown or non-reasoning model.
-        self.thinking_enabled = bool(enabled) and self.supports_thinking()
+        self.thinking_enabled = bool(enabled) and self.supports_thinking() and self.effort != "off"
 
     def set_effort(self, effort):
         value = str(effort or "medium").strip().casefold()
@@ -71,7 +72,8 @@ class EffortAwareBrain:
         elif value in levels:
             self.effort = value
         else:
-            self.effort = "medium" if "medium" in levels else levels[0]
+            default = str(self.get_model_capabilities().get("default_effort") or "").casefold()
+            self.effort = default if default in levels else ("medium" if "medium" in levels else levels[0])
 
     def _think_value(self):
         capabilities = self.get_model_capabilities()
