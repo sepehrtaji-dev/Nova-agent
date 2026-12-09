@@ -1,46 +1,113 @@
-"""Backend-native controls for Nova's effort selector."""
-_VALID = {"off", "low", "medium", "high", "max", "novacode"}
-_LEVEL = {"low": "low", "medium": "medium", "high": "high", "max": "high", "novacode": "high"}
+"""Backend-native, capability-aware controls for thinking and effort."""
+from __future__ import annotations
+
+from model.capabilities import supported_effort_levels
 
 
 class EffortAwareBrain:
+    """Apply selected model-native effort without guessing unsupported options."""
+
     supports_cancel_event = True
-    """Apply selected effort consistently across planner, tools and responses."""
+
     def __init__(self, brain, effort="medium"):
         self.brain = brain
         self.effort = "medium"
         self.thinking_enabled = False
+        self._capabilities_override = None
         self.set_effort(effort)
-
-    def set_thinking_enabled(self, enabled):
-        self.thinking_enabled = bool(enabled)
 
     def __getattr__(self, name):
         return getattr(self.brain, name)
 
+    def get_model_capabilities(self):
+        if isinstance(self._capabilities_override, dict):
+            return dict(self._capabilities_override)
+        getter = getattr(self.brain, "get_model_capabilities", None)
+        if callable(getter):
+            try:
+                value = getter()
+                if isinstance(value, dict):
+                    return dict(value)
+            except Exception:
+                pass
+        return {
+            "supports_thinking": False,
+            "effort_levels": (),
+            "supports_effort": False,
+            "can_disable_thinking": True,
+            "summary_channel": False,
+            "source": "unknown",
+        }
+
+    def set_model_capabilities(self, capabilities):
+        if not isinstance(capabilities, dict):
+            capabilities = {}
+        self._capabilities_override = dict(capabilities)
+        setter = getattr(self.brain, "set_model_capabilities", None)
+        if callable(setter):
+            setter(dict(capabilities))
+        if not capabilities.get("supports_thinking"):
+            self.thinking_enabled = False
+        levels = supported_effort_levels(capabilities)
+        if self.effort not in {"off", *levels}:
+            self.effort = "medium" if "medium" in levels else (levels[0] if levels else "off")
+
+    def supports_thinking(self):
+        return bool(self.get_model_capabilities().get("supports_thinking"))
+
+    def set_thinking_enabled(self, enabled):
+        # The UI toggle is not allowed to force an unsupported parameter onto
+        # an unknown or non-reasoning model.
+        self.thinking_enabled = bool(enabled) and self.supports_thinking()
+
     def set_effort(self, effort):
-        value = str(effort or "medium").strip().lower()
-        self.effort = value if value in _VALID else "medium"
+        value = str(effort or "medium").strip().casefold()
+        levels = supported_effort_levels(self.get_model_capabilities())
+        if value == "off":
+            self.effort = "off"
+        elif not levels:
+            # There is no model-advertised effort selector for this backend.
+            self.effort = "off"
+        elif value in levels:
+            self.effort = value
+        else:
+            self.effort = "medium" if "medium" in levels else levels[0]
 
     def _think_value(self):
+        capabilities = self.get_model_capabilities()
+        if not capabilities.get("supports_thinking") or self.effort == "off":
+            return False
         resolver = getattr(self.brain, "think_value_for_effort", None)
-        value = resolver(self.effort) if callable(resolver) else None
-        # Some test doubles and third-party wrappers expose arbitrary Mock
-        # attributes. Accept only the Ollama wire types for a think value.
-        invalid_value = value is not None and not isinstance(value, (bool, str))
-        if invalid_value or (value is None and not callable(resolver)):
-            value = False if self.effort == "off" else _LEVEL.get(self.effort, "medium")
-        if self.thinking_enabled and value in (None, False):
-            value = True
-        return value
+        if callable(resolver):
+            try:
+                value = resolver(self.effort)
+            except Exception:
+                value = None
+            if isinstance(value, (bool, str)):
+                return value
+            # Explicit support metadata with no named levels means a binary
+            # thinking switch, not a guessed effort string.
+            return True if self.thinking_enabled else False
+        return True if self.thinking_enabled else False
 
     def _remote_options(self, options):
         result = dict(options or {})
-        if self.effort == "off":
-            result.pop("reasoning_effort", None)
-        else:
-            result["reasoning_effort"] = _LEVEL.get(self.effort, "medium")
-        result["show_reasoning"] = bool(self.thinking_enabled)
+        capabilities = self.get_model_capabilities()
+        supports_thinking = bool(capabilities.get("supports_thinking"))
+        allowed_levels = supported_effort_levels(capabilities)
+        always_on = supports_thinking and not capabilities.get("can_disable_thinking", True)
+        request_thinking = supports_thinking and (self.thinking_enabled or always_on)
+        result["show_reasoning"] = bool(
+            self.thinking_enabled and capabilities.get("summary_channel")
+        )
+        result.pop("reasoning_effort", None)
+        result.pop("effort", None)
+        if request_thinking and self.effort != "off" and self.effort in allowed_levels:
+            from model.anthropic import AnthropicBrain
+            if isinstance(self.brain, AnthropicBrain):
+                result["effort"] = self.effort
+            else:
+                result["reasoning_effort"] = self.effort
         return result
 
     @property
@@ -60,13 +127,12 @@ class EffortAwareBrain:
                 system_prompt=system_prompt,
                 options=self._remote_options(options),
             )
-        think_value = self._think_value()
         return method(
             messages=messages,
             tools=tools,
             system_prompt=system_prompt,
             options=options,
-            think=think_value,
+            think=self._think_value(),
         )
 
     def generate_tool_turn_stream(
@@ -87,13 +153,12 @@ class EffortAwareBrain:
                     on_thought_delta=on_thought_delta,
                     cancel_event=cancel_event,
                 )
-            think_value = self._think_value()
             return method(
                 messages=messages,
                 tools=tools,
                 system_prompt=system_prompt,
                 options=options,
-                think=think_value,
+                think=self._think_value(),
                 on_token=on_token,
                 on_thought_delta=on_thought_delta,
                 cancel_event=cancel_event,
@@ -109,16 +174,27 @@ class EffortAwareBrain:
         from model.remote import OpenAICompatibleBrain
         from model.anthropic import AnthropicBrain
         if isinstance(self.brain, (OpenAICompatibleBrain, AnthropicBrain)):
-            return self.brain.generate(prompt, system_prompt=system_prompt, json_mode=json_mode, options=self._remote_options(options))
-        return self.brain.generate(prompt, system_prompt=system_prompt, json_mode=json_mode, options=options,
-            think=False if self.effort == "off" else _LEVEL.get(self.effort, "medium"))
+            return self.brain.generate(
+                prompt, system_prompt=system_prompt, json_mode=json_mode,
+                options=self._remote_options(options),
+            )
+        return self.brain.generate(
+            prompt, system_prompt=system_prompt, json_mode=json_mode,
+            options=options, think=self._think_value(),
+        )
 
-    def generate_stream(self, prompt, on_token, system_prompt=None, json_mode=False, options=None, on_thought_delta=None, cancel_event=None):
+    def generate_stream(
+        self, prompt, on_token, system_prompt=None, json_mode=False, options=None,
+        on_thought_delta=None, cancel_event=None,
+    ):
         from model.remote import OpenAICompatibleBrain
         from model.anthropic import AnthropicBrain
         stream = getattr(self.brain, "generate_stream", None)
         if not callable(stream):
-            result = self.generate(prompt, system_prompt=system_prompt, json_mode=json_mode, options=options)
+            result = self.generate(
+                prompt, system_prompt=system_prompt,
+                json_mode=json_mode, options=options,
+            )
             if callable(on_token):
                 on_token(result)
             return result
@@ -135,11 +211,10 @@ class EffortAwareBrain:
                 on_thought_delta=on_thought_delta if self.thinking_enabled else None,
                 cancel_event=cancel_event,
             )
-        think_value = self._think_value()
         return stream(
             prompt, on_token, system_prompt=system_prompt, json_mode=json_mode,
             options=options,
-            think=think_value,
+            think=self._think_value(),
             on_thought_delta=on_thought_delta,
             cancel_event=cancel_event,
         )
