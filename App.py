@@ -2768,6 +2768,7 @@ class NovaWindow(QMainWindow):
         save_settings(self._settings)
         if self._rebuild_core():
             self._refresh_model_labels()
+            self._render_current_chat()
             self._probe_model_capabilities()
 
     def _open_model_settings(self):
