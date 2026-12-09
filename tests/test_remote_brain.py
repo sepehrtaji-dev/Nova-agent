@@ -620,6 +620,38 @@ class ProviderSelectionTests(unittest.TestCase):
         self.assertFalse(wrapper.thinking_enabled)
         self.assertNotIn("think", backend.received)
 
+    def test_binary_remote_reasoning_support_can_enable_think_without_effort_enum(self):
+        from model.effort import EffortAwareBrain
+
+        class BinaryReasoningBackend:
+            def __init__(self):
+                self.received = None
+
+            def get_model_capabilities(self):
+                return {
+                    "supports_thinking": True,
+                    "effort_levels": (),
+                    "supports_effort": False,
+                    "can_disable_thinking": True,
+                    "summary_channel": True,
+                }
+
+            def think_value_for_effort(self, _effort):
+                return True
+
+            def generate_stream(self, prompt, on_token, **kwargs):
+                self.received = kwargs
+                on_token("answer")
+                return "answer"
+
+        backend = BinaryReasoningBackend()
+        wrapper = EffortAwareBrain(backend)
+        wrapper.set_thinking_enabled(True)
+        self.assertTrue(wrapper.supports_thinking())
+        self.assertEqual(wrapper.effort, "off")
+        self.assertEqual(wrapper.generate_stream("hello", lambda _token: None), "answer")
+        self.assertIs(backend.received.get("think"), True)
+
     def test_ollama_effort_uses_only_model_advertised_thinking_levels(self):
         with mock.patch("model.ollama.ollama.show", return_value={
             "thinking": {"values": ["low", "medium"], "default": "medium"},
