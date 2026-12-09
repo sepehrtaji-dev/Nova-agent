@@ -13,6 +13,12 @@ github = NoviqXGitHub()
 
 
 @mcp.tool()
+def get_me() -> str:
+    """Return the NoviqX GitHub App identity and installation account."""
+    return json.dumps(github.get_me(), ensure_ascii=False)
+
+
+@mcp.tool()
 def github_get_repository(repo: str) -> str:
     """Read repository metadata. repo must be owner/name."""
     return json.dumps(github.get_repository(repo), ensure_ascii=False)
