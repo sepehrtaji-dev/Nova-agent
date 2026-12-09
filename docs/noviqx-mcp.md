@@ -46,7 +46,7 @@ The server uses stdio; do not launch it in shared network mode.
 
 ## Nova ToolRegistry integration
 
-Nova registers 51 NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
+Nova registers 57 NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
 
 - `get_me`: report the NoviqX GitHub App identity, installation target account or organization, repository-selection mode, and granted permissions. This reports the App installation identity, not the human who configured it.
 - `noviqx_github_get_repository`: read repository metadata and its default branch.
@@ -56,11 +56,11 @@ Nova registers 51 NoviqX-backed tools in `config/tools.json` (the PyJWT dependen
 - `noviqx_github_create_branch`: create a branch from an existing branch.
 - `noviqx_github_create_issue`: create a repository issue.
 - `noviqx_github_create_pull_request`: create a draft pull request.
-- Repository intelligence: code search, branches, commits, tags, revision comparison, and recursive Git tree inspection.
+- Repository intelligence: repository search, code search, branches, commits, tags, revision comparison, and recursive Git tree inspection.
 - File operations: read, create, update, and SHA-guarded delete. Creation refuses to overwrite; updates and deletes require the current blob SHA.
 - Issues: read/update issues, list and create comments, add labels, assign collaborators, and inspect labels and milestones.
 - Pull requests: list PRs, inspect changed files/commits/reviews/review comments, update PR metadata, submit reviews, and add inline review comments.
-- GitHub Actions: list/read workflows, inspect runs/jobs, rerun or cancel runs, and dispatch workflows.
+- GitHub Actions and CI: list/read workflows, inspect runs/jobs/artifacts, check runs, and commit statuses; rerun or cancel runs and dispatch workflows.
 - Releases: list releases, inspect the latest release, and create releases.
 - Security and repository context: read Dependabot, code-scanning, and secret-scanning alerts, plus collaborator permissions.
 - `get_me` remains the source of truth for the NoviqX App installation identity and granted permissions.
