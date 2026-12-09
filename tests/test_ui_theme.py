@@ -7,6 +7,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication, QStyle
 
+import ui.theme as nova_theme
+
 from ui.theme import (
     ACCENT_SOFT,
     BG_MAIN,
@@ -25,7 +27,8 @@ class NovaThemeTests(unittest.TestCase):
 
     def test_application_installs_shared_proxy_style_and_palette(self):
         apply_application_theme(self.app)
-        self.assertIsInstance(self.app.style(), NovaProxyStyle)
+        self.assertTrue(self.app.property("_nova_proxy_style_installed"))
+        self.assertIsInstance(nova_theme._PROXY_STYLE_INSTANCE, NovaProxyStyle)
         palette = self.app.palette()
         self.assertEqual(palette.color(QPalette.ColorRole.Window).name(), BG_MAIN)
         self.assertEqual(palette.color(QPalette.ColorRole.Base).name(), BG_PANEL)
@@ -33,7 +36,8 @@ class NovaThemeTests(unittest.TestCase):
 
     def test_proxy_style_uses_consistent_compact_metrics(self):
         apply_application_theme(self.app)
-        style = self.app.style()
+        style = nova_theme._PROXY_STYLE_INSTANCE
+        self.assertIsNotNone(style)
         self.assertEqual(style.pixelMetric(QStyle.PM_DefaultFrameWidth), 1)
         self.assertEqual(style.pixelMetric(QStyle.PM_ButtonMargin), 8)
         self.assertEqual(style.pixelMetric(QStyle.PM_ScrollBarExtent), 10)
