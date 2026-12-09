@@ -9,7 +9,7 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
-from App import AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
+from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
 
 
 class AppUIComponentTests(unittest.TestCase):
@@ -96,6 +96,31 @@ class AppUIComponentTests(unittest.TestCase):
         )
         host.close()
         host.deleteLater()
+
+    def test_activity_timeline_tracks_tool_lifecycle_in_order(self):
+        timeline = ActivityTimelineWidget()
+        timeline.add_phase("Thinking", event_id="thinking-1")
+        timeline.add_event({
+            "kind": "tool", "id": "search-1", "label": "Searching CurseForge",
+            "detail": "minecraft shaders", "state": "running",
+        })
+        timeline.add_event({
+            "kind": "tool", "id": "search-1", "label": "Searching CurseForge",
+            "detail": "minecraft shaders", "state": "completed",
+        })
+        timeline.add_phase("Writing response", event_id="writing-1")
+        timeline.finish()
+
+        self.assertEqual(
+            [(entry["label"], entry["state"]) for entry in timeline._entries],
+            [
+                ("Thinking", "completed"),
+                ("Searching CurseForge", "completed"),
+                ("Writing response", "completed"),
+            ],
+        )
+        self.assertEqual(timeline._state.text(), "COMPLETED")
+        timeline.deleteLater()
 
     def test_effort_slider_animation_property_is_registered(self):
         slider = EffortSlider()
