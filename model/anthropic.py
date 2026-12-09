@@ -16,6 +16,16 @@ class AnthropicBrain:
         self.base_url = str(base_url or os.getenv("NOVA_API_BASE_URL", "https://api.anthropic.com")).strip().rstrip("/")
         self.timeout = float(timeout or 120)
         self.last_error = None
+        self._capabilities_override = None
+
+    def set_model_capabilities(self, capabilities):
+        self._capabilities_override = dict(capabilities or {})
+
+    def get_model_capabilities(self):
+        if isinstance(self._capabilities_override, dict):
+            return dict(self._capabilities_override)
+        from model.capabilities import anthropic_model_capabilities
+        return anthropic_model_capabilities(self.model)
 
     def is_configured(self):
         return bool(self.model and self.api_key and self.base_url)
@@ -46,9 +56,18 @@ class AnthropicBrain:
 
     @staticmethod
     def _thinking_options(payload, options):
-        if isinstance(options, dict) and options.get("show_reasoning"):
-            # Anthropic returns a summarized thinking block, not raw private
-            # chain-of-thought, when display is set to summarized.
+        if not isinstance(options, dict):
+            return
+        effort = options.get("effort")
+        if effort:
+            # Adaptive effort is a distinct Messages API field from the
+            # thinking/display setting.
+            output_config = payload.setdefault("output_config", {})
+            if isinstance(output_config, dict):
+                output_config["effort"] = str(effort)
+        if options.get("show_reasoning"):
+            # Only request the provider's summarized block. Never request raw
+            # private reasoning tokens for display in Nova.
             payload["thinking"] = {"type": "adaptive", "display": "summarized"}
 
     def _request(self, payload):
@@ -159,6 +178,7 @@ class AnthropicBrain:
             for key in ("temperature", "top_p"):
                 if key in options:
                     payload[key] = options[key]
+        self._thinking_options(payload, options)
         return self._extract_text(self._request(payload))
 
     def c_gen(self, prompt, system_prompt=None, **kwargs):
