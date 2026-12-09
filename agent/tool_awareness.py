@@ -209,11 +209,10 @@ def render_for_prompt(core, allowed_tools=None):
 
 
 def select_tools_for_request(core, message, allowed_tools):
-    """Keep the full registry installed while sending only relevant GitHub tools to the model.
+    """Expose the relevant GitHub tools without advertising unrelated writes.
 
-    Large tool catalogues can consume a small model's entire context window.
-    This request-scoped view preserves every registered capability but avoids
-    exposing dozens of unrelated GitHub schemas on ordinary conversation turns.
+    All tools remain registered. This request-scoped view keeps small-model
+    context manageable and withholds high-impact actions unless requested.
     """
     allowed = set(allowed_tools or ())
     github_names = {
@@ -232,44 +231,77 @@ def select_tools_for_request(core, message, allowed_tools):
     base = {
         "get_repository", "search_code", "list_branches", "get_branch",
         "list_commits", "list_tags", "compare_commits", "get_tree",
-        "get_file", "update_file", "create_file", "delete_file", "create_branch",
+        "get_file", "update_file", "create_file", "create_branch",
     }
     selected |= {f"noviqx_github_{name}" for name in base} & github_names
 
     if re.search(r"\b(?:account|connected|installation|identity|who am i|permissions)\b", text):
         selected.add("get_me")
+
     if re.search(r"\b(?:issue|issues|ticket|label|labels|milestone|assignee|comment)\b", text):
-        group = {
-            "list_issues", "get_issue", "create_issue", "update_issue",
-            "list_issue_comments", "create_issue_comment", "add_issue_labels",
-            "add_issue_assignees", "list_labels", "list_milestones", "create_milestone",
-        }
+        group = {"list_issues", "get_issue", "list_issue_comments", "list_labels", "list_milestones"}
         selected |= {f"noviqx_github_{name}" for name in group} & github_names
+        if re.search(r"\b(?:create|open|file|raise)\b[^.!?\n]{0,40}\b(?:issue|ticket)\b", text):
+            selected.add("noviqx_github_create_issue")
+        if re.search(r"\b(?:update|edit|close|reopen|assign|label)\b", text):
+            selected |= {
+                "noviqx_github_update_issue", "noviqx_github_add_issue_labels",
+                "noviqx_github_add_issue_assignees",
+            } & github_names
+        if re.search(r"\b(?:comment|reply|respond)\b", text):
+            selected.add("noviqx_github_create_issue_comment")
+        if re.search(r"\bcreate\b[^.!?\n]{0,40}\bmilestone\b", text):
+            selected.add("noviqx_github_create_milestone")
+
     if re.search(r"\b(?:pull request|pull requests|\bpr\b|review|diff|merge)\b", text):
-        group = {
-            "get_pull_request", "create_pull_request", "list_pull_requests",
-            "list_pull_request_files", "list_pull_request_commits",
-            "list_pull_request_reviews", "list_pull_request_review_comments",
-            "submit_pull_request_review", "create_pull_request_review_comment",
-            "update_pull_request", "merge_pull_request",
+        read_group = {
+            "get_pull_request", "list_pull_requests", "list_pull_request_files",
+            "list_pull_request_commits", "list_pull_request_reviews",
+            "list_pull_request_review_comments",
         }
-        selected |= {f"noviqx_github_{name}" for name in group} & github_names
-    if re.search(r"\b(?:actions|workflow|workflows|ci|pipeline|build|job|jobs|rerun|dispatch)\b", text):
-        group = {
+        selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
+        if re.search(r"\b(?:create|open|draft)\b[^.!?\n]{0,40}\b(?:pull request|pr)\b", text):
+            selected.add("noviqx_github_create_pull_request")
+        if re.search(r"\b(?:update|edit|retarget)\b[^.!?\n]{0,40}\b(?:pull request|pr)\b", text):
+            selected.add("noviqx_github_update_pull_request")
+        if re.search(r"\b(?:submit review|approve|request changes|comment on (?:the )?(?:pull request|pr))\b", text):
+            selected |= {
+                "noviqx_github_submit_pull_request_review",
+                "noviqx_github_create_pull_request_review_comment",
+            } & github_names
+        if re.search(r"\bmerge\b[^.!?\n]{0,30}\b(?:pull request|pr)\b|\bmerge\b", text):
+            selected.add("noviqx_github_merge_pull_request")
+
+    if re.search(r"\b(?:actions|workflow|workflows|ci|pipeline|build|job|jobs|rerun|dispatch|cancel)\b", text):
+        read_group = {
             "list_workflow_runs", "list_workflows", "get_workflow",
-            "get_workflow_run", "list_workflow_jobs", "rerun_workflow",
-            "cancel_workflow_run", "dispatch_workflow",
+            "get_workflow_run", "list_workflow_jobs",
         }
-        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+        selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
+        if re.search(r"\brerun\b", text):
+            selected.add("noviqx_github_rerun_workflow")
+        if re.search(r"\bcancel\b[^.!?\n]{0,40}\b(?:workflow|run|job)\b", text):
+            selected.add("noviqx_github_cancel_workflow_run")
+        if re.search(r"\bdispatch\b", text):
+            selected.add("noviqx_github_dispatch_workflow")
+
     if re.search(r"\b(?:release|releases|publish|version tag)\b", text):
-        group = {"list_releases", "get_latest_release", "create_release"}
-        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+        selected |= {
+            "noviqx_github_list_releases", "noviqx_github_get_latest_release",
+        } & github_names
+        if re.search(r"\b(?:create|publish)\b[^.!?\n]{0,40}\brelease\b", text):
+            selected.add("noviqx_github_create_release")
+
     if re.search(r"\b(?:security|vulnerabilit|dependabot|secret scanning|code scanning)\b", text):
         group = {
             "list_dependabot_alerts", "list_code_scanning_alerts",
             "list_secret_scanning_alerts",
         }
         selected |= {f"noviqx_github_{name}" for name in group} & github_names
+
     if re.search(r"\b(?:collaborator|collaborators|team members|access permissions)\b", text):
         selected.add("noviqx_github_list_repository_collaborators")
+
+    if re.search(r"\bdelete\b[^.!?\n]{0,40}\bfile\b", text):
+        selected.add("noviqx_github_delete_file")
     return selected
