@@ -12,6 +12,27 @@ class FakeGitHub:
     def __init__(self):
         self.updated = None
 
+    def get_repository(self, repo):
+        return {"full_name": repo, "default_branch": "main"}
+
+    def list_issues(self, repo, state="open", limit=10):
+        return [{"number": 7, "title": "Example issue", "state": state}]
+
+    def get_pull_request(self, repo, number):
+        return {"number": number, "state": "open", "base": {"ref": "main"}}
+
+    def list_workflow_runs(self, repo, limit=10):
+        return {"total_count": 1, "workflow_runs": [{"id": 123}]}
+
+    def create_branch(self, repo, branch, from_branch="main"):
+        return {"ref": f"refs/heads/{branch}", "source": from_branch}
+
+    def create_issue(self, repo, title, body=""):
+        return {"number": 8, "title": title, "body": body, "html_url": f"https://github.com/{repo}/issues/8"}
+
+    def create_pull_request(self, repo, title, head, base="main", body=""):
+        return {"number": 9, "title": title, "head": head, "base": base, "draft": True}
+
     def get_file(self, repo, path, branch):
         return {
             "path": path,
@@ -60,6 +81,29 @@ class TestNoviqXRegistryTools(unittest.TestCase):
         self.assertEqual(result["identity_type"], "github_app_installation")
         self.assertEqual(result["installation"]["account"]["login"], "sepehrtaji-dev")
         self.assertEqual(result["app"]["bot_login"], "noviqx[bot]")
+
+    def test_repository_issue_pr_actions_and_write_tools_are_exposed(self):
+        repository = json.loads(self.adapter.get_repository({"repo": "owner/repo"}))
+        issues = json.loads(self.adapter.list_issues({"repo": "owner/repo"}))
+        pull_request = json.loads(self.adapter.get_pull_request({"repo": "owner/repo", "number": 4}))
+        runs = json.loads(self.adapter.list_workflow_runs({"repo": "owner/repo"}))
+        branch = json.loads(self.adapter.create_branch({
+            "repo": "owner/repo", "branch": "feature/demo",
+        }))
+        issue = json.loads(self.adapter.create_issue({
+            "repo": "owner/repo", "title": "Bug report",
+        }))
+        pull_request_created = json.loads(self.adapter.create_pull_request({
+            "repo": "owner/repo", "title": "Feature", "head": "feature/demo",
+        }))
+
+        self.assertEqual(repository["default_branch"], "main")
+        self.assertEqual(issues[0]["number"], 7)
+        self.assertEqual(pull_request["number"], 4)
+        self.assertEqual(runs["workflow_runs"][0]["id"], 123)
+        self.assertEqual(branch["ref"], "refs/heads/feature/demo")
+        self.assertEqual(issue["number"], 8)
+        self.assertTrue(pull_request_created["draft"])
 
     def test_get_file_returns_remote_content_and_sha(self):
         result = json.loads(self.adapter.get_file({
@@ -155,8 +199,19 @@ class TestNoviqXRegistryTools(unittest.TestCase):
 
     def test_noviqx_tools_are_loaded_from_the_live_manifest(self):
         registry = load_tools()
-        self.assertTrue(registry.exists("get_me"))
-        self.assertTrue(registry.exists("noviqx_github_get_file"))
+        for name in (
+            "get_me",
+            "noviqx_github_get_repository",
+            "noviqx_github_list_issues",
+            "noviqx_github_get_pull_request",
+            "noviqx_github_list_workflow_runs",
+            "noviqx_github_create_branch",
+            "noviqx_github_create_issue",
+            "noviqx_github_create_pull_request",
+            "noviqx_github_get_file",
+            "noviqx_github_update_file",
+        ):
+            self.assertTrue(registry.exists(name), name)
         self.assertTrue(registry.exists("noviqx_github_update_file"))
         self.assertEqual(registry.get_capability("get_me"), "git")
         self.assertEqual(
