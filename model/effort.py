@@ -59,7 +59,7 @@ class EffortAwareBrain:
     def set_thinking_enabled(self, enabled):
         # The UI toggle is not allowed to force an unsupported parameter onto
         # an unknown or non-reasoning model.
-        self.thinking_enabled = bool(enabled) and self.supports_thinking() and self.effort != "off"
+        self.thinking_enabled = bool(enabled) and self.supports_thinking()
 
     def set_effort(self, effort):
         value = str(effort or "medium").strip().casefold()
@@ -77,20 +77,23 @@ class EffortAwareBrain:
 
     def _think_value(self):
         capabilities = self.get_model_capabilities()
-        if not capabilities.get("supports_thinking") or self.effort == "off":
+        if not capabilities.get("supports_thinking") or not self.thinking_enabled:
             return False
         resolver = getattr(self.brain, "think_value_for_effort", None)
         if callable(resolver):
             try:
-                value = resolver(self.effort)
+                # A binary-thinking model has no effort enum. Ask its adapter
+                # for the native enabled value rather than mapping "off" to
+                # think=False (the UI toggle is the independent on/off switch).
+                value = resolver(
+                    self.effort if self.effort != "off" else "medium"
+                )
             except Exception:
                 value = None
             if isinstance(value, (bool, str)):
                 return value
-            # Explicit support metadata with no named levels means a binary
-            # thinking switch, not a guessed effort string.
-            return True if self.thinking_enabled else False
-        return True if self.thinking_enabled else False
+            return True
+        return True
 
     def _remote_options(self, options):
         result = dict(options or {})
