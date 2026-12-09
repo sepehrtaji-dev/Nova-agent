@@ -9,7 +9,7 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
-from App import AgentWorker, CodeBlock, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
+from App import AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
 
 
 class AppUIComponentTests(unittest.TestCase):
@@ -77,8 +77,19 @@ class AppUIComponentTests(unittest.TestCase):
         slider.show()
         self.app.processEvents()
         self.assertGreaterEqual(slider.visualValue, 0.0)
+        self.assertTrue(slider.hasTracking())
         slider.hide()
         slider.deleteLater()
+
+    def test_effort_selector_uses_only_the_active_models_levels(self):
+        selector = EffortSelector(levels=("low", "medium", "xhigh"))
+        self.assertEqual(selector.value(), "low")
+        selector._slider.setValue(2)
+        self.assertEqual(selector.value(), "xhigh")
+        selector.set_levels(("none", "high"), selected="high")
+        self.assertEqual(selector.value(), "high")
+        self.assertEqual(selector._levels, ["none", "high"])
+        selector.deleteLater()
 
     def test_agent_tabs_keep_independent_core_and_chat_sessions(self):
         class Memory:
@@ -145,8 +156,18 @@ class AppUIComponentTests(unittest.TestCase):
             first_core = window.core
             first_chat = window.current_chat_id
             self.assertEqual(window.agent_tabs.count(), 1)
+
+            # Seed the original conversation with real message state. A fresh
+            # agent tab must not inherit its context or the visible meter value.
+            first_core.short_memory.messages = [
+                {"role": "user", "content": "x" * 6000},
+            ]
+            window._refresh_context_meter()
+            self.assertGreater(window.context_meter._used, 0)
+
             window._new_agent_tab()
             self.assertEqual(window.agent_tabs.count(), 2)
+            self.assertEqual(window.context_meter._used, 0)
             self.assertIsNot(window.core, first_core)
             second_core = window.core
             second_chat = window.current_chat_id
@@ -155,9 +176,17 @@ class AppUIComponentTests(unittest.TestCase):
             window.agent_tabs.setCurrentIndex(0)
             self.assertIs(window.core, first_core)
             self.assertEqual(window.current_chat_id, first_chat)
+            self.assertGreater(window.context_meter._used, 0)
             window.agent_tabs.setCurrentIndex(1)
             self.assertIs(window.core, second_core)
             self.assertEqual(window.current_chat_id, second_chat)
+            self.assertEqual(window.context_meter._used, 0)
+
+            # New Chat is a real Core reset, not only a meter reset.
+            window._new_chat()
+            self.assertEqual(window.context_meter._used, 0)
+            self.assertEqual(window.core.short_memory.messages, [])
+            self.assertIsNone(window.current_chat_id)
 
             # The visible close button is inset inside a wrapper rather than
             # being placed directly against QTabBar's right edge.
