@@ -126,6 +126,7 @@ class AppUIComponentTests(unittest.TestCase):
         class FakeStore:
             def __init__(self):
                 self.chats = [{"id": "chat-1", "title": "First chat"}]
+                self.messages = {"chat-1": []}
 
             def list_chats(self):
                 return list(self.chats)
@@ -135,8 +136,8 @@ class AppUIComponentTests(unittest.TestCase):
                 self.chats.append({"id": chat_id, "title": f"Chat {len(self.chats) + 1}"})
                 return chat_id
 
-            def get_messages(self, _chat_id):
-                return []
+            def get_messages(self, chat_id):
+                return list(self.messages.get(chat_id, []))
 
         settings = {
             "provider": "local",
@@ -159,9 +160,9 @@ class AppUIComponentTests(unittest.TestCase):
 
             # Seed the original conversation with real message state. A fresh
             # agent tab must not inherit its context or the visible meter value.
-            first_core.short_memory.messages = [
-                {"role": "user", "content": "x" * 6000},
-            ]
+            persisted_message = {"role": "user", "content": "x" * 6000}
+            window.chat_store.messages["chat-1"] = [persisted_message]
+            first_core.short_memory.messages = [persisted_message]
             window._refresh_context_meter()
             self.assertGreater(window.context_meter._used, 0)
 
