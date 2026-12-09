@@ -96,7 +96,6 @@ class EffortAwareBrain:
         supports_thinking = bool(capabilities.get("supports_thinking"))
         allowed_levels = supported_effort_levels(capabilities)
         always_on = supports_thinking and not capabilities.get("can_disable_thinking", True)
-        request_thinking = supports_thinking and (self.thinking_enabled or always_on)
         result["show_reasoning"] = bool(
             self.thinking_enabled and capabilities.get("summary_channel")
         )
@@ -111,8 +110,7 @@ class EffortAwareBrain:
                 result["effort"] = self.effort
             else:
                 result["reasoning_effort"] = self.effort
-        elif request_thinking and not allowed_levels:
-            result["enable_reasoning"] = True
+        # Binary-only remote reasoning providers receive no invented effort field.
         return result
 
     @property
