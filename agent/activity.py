@@ -109,7 +109,7 @@ def activity_for(name, arguments=None):
             "list_issue_comments": "Reading issue discussion",
             "create_issue_comment": "Posting issue comment",
             "add_issue_labels": "Applying issue labels",
-            "set_issue_assignees": "Assigning GitHub issue",
+            "add_issue_assignees": "Assigning GitHub issue",
             "list_labels": "Listing repository labels",
             "list_milestones": "Listing milestones",
             "create_milestone": "Creating milestone",
