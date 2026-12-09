@@ -65,13 +65,25 @@ from agent.cancellation import GenerationCancelled
 from utils.math_parser import format_response_math
 from storage.chat_store import ChatStore
 
-BG_MAIN = "#090713"
-BG_PANEL = "#110d20"
-BG_INPUT = "#1a1430"
-BORDER = "#35264f"
-TEXT = "#e6edf3"
-TEXT_MUTED = "#a99dbb"
-ACCENT = "#b58cff"
+from ui.theme import (
+    ACCENT,
+    ACCENT_BORDER,
+    ACCENT_SOFT,
+    BG_HOVER,
+    BG_INPUT,
+    BG_MAIN,
+    BG_PANEL,
+    BG_RAISED,
+    BG_SELECTED,
+    BORDER,
+    ERROR,
+    SUCCESS,
+    TEXT,
+    TEXT_MUTED,
+    WARNING,
+    apply_application_theme,
+    UI_FONT_FAMILY,
+)
 
 EFFORT_LEVELS = ("off", "low", "medium", "high", "max", "novacode")
 EFFORT_LABELS = ("Off", "Low", "Medium", "High", "Max", "NovaCode")
@@ -389,7 +401,7 @@ class TaskPlanWidget(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("taskPlan")
-        self.setStyleSheet(f"QFrame#taskPlan {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}")
+        self.setStyleSheet(f"QFrame#taskPlan {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 8px; }}")
         self._root = QVBoxLayout(self)
         self._root.setContentsMargins(12, 9, 12, 10)
         self._root.setSpacing(6)
@@ -427,7 +439,7 @@ class TaskPlanWidget(QFrame):
             # Checkbox style: every task the model creates is shown with a box
             # that gets ticked when the step is completed.
             marker = "☑" if done else "☒" if failed else "◉" if running else "☐"
-            color = "#7ee787" if done else "#ff7b72" if failed else ACCENT if running else TEXT_MUTED
+            color = SUCCESS if done else ERROR if failed else ACCENT if running else TEXT_MUTED
             title = str(step.get("description") or step.get("action") or step.get("tool") or f"Step {index}")
             label = QLabel(f"{marker}  {title}")
             label.setTextFormat(Qt.PlainText)
@@ -945,15 +957,15 @@ class MessageWidget(QFrame):
         super().__init__(parent)
         is_user = role == "user"
         self.setObjectName("userMessageRow" if is_user else "assistantMessageRow")
-        self.setStyleSheet("""
-            QFrame#userMessageRow, QFrame#assistantMessageRow { background: transparent; border: none; }
-            QFrame#userBubble { background: #151f2b; border: 1px solid #2b3b4e; border-radius: 15px; }
+        self.setStyleSheet(f"""
+            QFrame#userMessageRow, QFrame#assistantMessageRow {{ background: transparent; border: none; }}
+            QFrame#userBubble {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 10px; }}
         """)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 20)
-        row.setSpacing(12)
+        row.setContentsMargins(0, 0, 0, 16)
+        row.setSpacing(10)
         avatar = QLabel()
-        avatar.setFixedSize(32, 32)
+        avatar.setFixedSize(28, 28)
         avatar.setPixmap(make_avatar("Y" if is_user else "N", 32))
         avatar.setAlignment(Qt.AlignTop)
         avatar.setStyleSheet("border: none; background: transparent;")
@@ -989,7 +1001,7 @@ class MessageWidget(QFrame):
         if is_user:
             bubble = QFrame()
             bubble.setObjectName("userBubble")
-            bubble.setMaximumWidth(780)
+            bubble.setMaximumWidth(760)
             bubble_layout = QVBoxLayout(bubble)
             bubble_layout.setContentsMargins(15, 11, 15, 11)
             bubble_layout.setSpacing(0)
@@ -1696,19 +1708,19 @@ class NovaWindow(QMainWindow):
         sidebar = QFrame()
         self.sidebar = sidebar
         sidebar.setObjectName("sidebar")
-        sidebar.setMinimumWidth(236)
-        sidebar.setMaximumWidth(292)
-        sidebar.setStyleSheet(f"QFrame#sidebar {{ background: {BG_MAIN}; border-right: 1px solid {BORDER}; }}")
+        sidebar.setMinimumWidth(224)
+        sidebar.setMaximumWidth(272)
+        sidebar.setStyleSheet(f"QFrame#sidebar {{ background: {BG_PANEL}; border-right: 1px solid {BORDER}; }}")
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(18, 22, 16, 18)
-        sidebar_layout.setSpacing(13)
+        sidebar_layout.setContentsMargins(16, 18, 14, 16)
+        sidebar_layout.setSpacing(10)
 
         brand_row = QHBoxLayout()
         brand_row.setContentsMargins(0, 0, 0, 0)
         brand_row.setSpacing(11)
         brand_mark = QLabel()
         brand_mark.setAlignment(Qt.AlignCenter)
-        brand_mark.setFixedSize(34, 34)
+        brand_mark.setFixedSize(32, 32)
         brand_mark.setStyleSheet(f"background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 10px;")
         brand_logo = load_nova_logo(30)
         if not brand_logo.isNull():
@@ -1730,8 +1742,8 @@ class NovaWindow(QMainWindow):
         sidebar_layout.addLayout(brand_row)
 
         new_chat_btn = QPushButton("+ New Chat")
-        new_chat_btn.setFixedHeight(42)
-        new_chat_btn.setStyleSheet(f"QPushButton {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 13px; color: {TEXT}; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: #241b38; border-color: #5a4380; }} QPushButton:pressed {{ background: {BG_PANEL}; }}")
+        new_chat_btn.setFixedHeight(38)
+        new_chat_btn.setStyleSheet(f"QPushButton {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 7px; padding: 0 12px; color: {TEXT}; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; }} QPushButton:pressed {{ background: {BG_INPUT}; }}")
         new_chat_btn.setCursor(Qt.PointingHandCursor)
         new_chat_btn.clicked.connect(self._new_chat)
         sidebar_layout.addWidget(new_chat_btn)
@@ -1789,7 +1801,7 @@ class NovaWindow(QMainWindow):
         self.model_selector.setMinimumHeight(36)
         self.model_selector.setIcon(make_icon("chevron_down", TEXT_MUTED, 13))
         self.model_selector.setLayoutDirection(Qt.LeftToRight)
-        self.model_selector.setStyleSheet(f"QPushButton {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 12px; color: {TEXT}; font-size: 12px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_INPUT}; border-color: #7355a2; }}")
+        self.model_selector.setStyleSheet(f"QPushButton {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 7px; padding: 0 11px; color: {TEXT}; font-size: 12px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; }}")
         self.model_selector.clicked.connect(self._show_model_menu)
 
         # Independent agent sessions, presented as browser-like tabs.
@@ -1803,12 +1815,12 @@ class NovaWindow(QMainWindow):
         self.agent_tabs.setDocumentMode(True)
         self.agent_tabs.setTabsClosable(False)
         self.agent_tabs.setMovable(True)
-        self.agent_tabs.setFixedHeight(44)
+        self.agent_tabs.setFixedHeight(40)
         self.agent_tabs.setStyleSheet(f"""
             QTabWidget#agentTabs::pane {{ border: none; background: transparent; }}
-            QTabBar::tab {{ color: {TEXT_MUTED}; background: {BG_PANEL}; border: 1px solid {BORDER}; border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; padding: 8px 34px 8px 13px; min-width: 94px; max-width: 190px; margin-right: 4px; }}
-            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_INPUT}; border-color: #7355a2; }}
-            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: #211832; }}
+            QTabBar::tab {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid transparent; border-bottom: 2px solid transparent; border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 7px 32px 7px 12px; min-width: 94px; max-width: 190px; margin-right: 3px; }}
+            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_PANEL}; border-color: {BORDER}; border-bottom: 2px solid {ACCENT}; }}
+            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {BG_HOVER}; }}
         """)
         self.agent_tab_bar = self.agent_tabs.tabBar()
         self.agent_tab_bar.setExpanding(False)
@@ -1836,7 +1848,7 @@ class NovaWindow(QMainWindow):
         self.chat_container = QWidget()
         self.chat_container.setStyleSheet(f"background: {BG_MAIN};")
         self.chat_container_layout = QVBoxLayout(self.chat_container)
-        self.chat_container_layout.setContentsMargins(62, 36, 62, 42)
+        self.chat_container_layout.setContentsMargins(48, 28, 48, 30)
         self.chat_container_layout.setSpacing(0)
         self.chat_container_layout.addStretch()
         
@@ -1848,18 +1860,18 @@ class NovaWindow(QMainWindow):
         composer_area.setObjectName("composerArea")
         composer_area.setStyleSheet(f"QFrame#composerArea {{ background: {BG_MAIN}; border-top: 1px solid {BORDER}; }}")
         composer_layout = QVBoxLayout(composer_area)
-        composer_layout.setContentsMargins(42, 14, 42, 20)
+        composer_layout.setContentsMargins(34, 12, 34, 16)
 
         self.composer_box = QFrame()
         self.composer_box.setObjectName("composerBox")
-        self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_PANEL}; border: 1px solid #304052; border-radius: 15px; }}")
+        self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 10px; }}")
         box_layout = QVBoxLayout(self.composer_box)
-        box_layout.setContentsMargins(15, 11, 13, 11)
+        box_layout.setContentsMargins(13, 9, 12, 9)
         box_layout.setSpacing(4)
 
         self.input = ComposerEdit()
         self.input.setPlaceholderText("Message Nova…")
-        self.input.setStyleSheet(f"QPlainTextEdit {{ color: {TEXT}; font-size: 16px; background: transparent; border: none; padding: 5px 3px; }}")
+        self.input.setStyleSheet(f"QPlainTextEdit {{ color: {TEXT}; font-size: 15px; background: transparent; border: none; padding: 5px 3px; selection-background-color: {ACCENT_SOFT}; }}")
         self.input.submitted.connect(self._send)
         box_layout.addWidget(self.input)
 
@@ -1975,18 +1987,8 @@ class NovaWindow(QMainWindow):
         splitter.setSizes([272, 968])
 
     def _apply_theme(self):
-        self.setStyleSheet(f"""
-            QMainWindow, QWidget {{ background: {BG_MAIN}; color: {TEXT}; }}
-            QSplitter::handle {{ background: {BORDER}; width: 1px; }}
-            QScrollBar:vertical {{ background: transparent; width: 9px; margin: 3px; }}
-            QScrollBar::handle:vertical {{ background: #344354; border-radius: 4px; min-height: 42px; }}
-            QScrollBar::handle:vertical:hover {{ background: #52677d; }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-            QToolTip {{ background: {BG_PANEL}; color: {TEXT}; border: 1px solid {BORDER}; padding: 6px 8px; }}
-            QMenu {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 9px; padding: 5px; }}
-            QMenu::item {{ padding: 9px 26px 9px 13px; border-radius: 6px; color: {TEXT}; font-size: 13px; }}
-            QMenu::item:selected {{ background: {BG_INPUT}; }}
-        """)
+        """Install Nova's shared desktop palette and restrained widget metrics."""
+        apply_application_theme(QApplication.instance())
 
     def _refresh_model_labels(self):
         brain = getattr(self.core, "brain", None)
@@ -2028,9 +2030,8 @@ class NovaWindow(QMainWindow):
             self._status_timer.stop()
             return
         self._status_phase = (self._status_phase + 1) % 4
-        colors = ("#58a6ff", "#79c0ff", "#a78bfa", "#79c0ff")
         self.status_indicator.setStyleSheet(
-            f"color: {colors[self._status_phase]}; font-size: 8px; border: none; background: transparent;"
+            f"color: {ACCENT}; font-size: 8px; border: none; background: transparent;"
         )
         # Animate the trailing dots so the chip visibly keeps working even
         # when no new events arrive for a while.
@@ -3021,7 +3022,7 @@ class NovaWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    app.setFont(QFont("Segoe UI", 10))
+    app.setFont(QFont(UI_FONT_FAMILY, 10))
     window = NovaWindow()
     window.show()
     # Show the NoviqX setup wizard on first launch if needed. Defer one event
