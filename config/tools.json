@@ -1255,11 +1255,11 @@
       }
     },
     {
-      "name": "noviqx_github_set_issue_assignees",
+      "name": "noviqx_github_add_issue_assignees",
       "description": "Add assignees to an issue.",
       "module": "integrations.noviqx.registry_tools",
       "class": "NoviqXGitHubTools",
-      "method": "set_issue_assignees",
+      "method": "add_issue_assignees",
       "capability": "git",
       "enabled": true,
       "input_schema": {
@@ -1646,7 +1646,10 @@
             "minLength": 1
           },
           "comments": {
-            "type": "object"
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
           }
         },
         "additionalProperties": false
