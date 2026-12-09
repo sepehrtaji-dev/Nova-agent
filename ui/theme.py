@@ -225,12 +225,17 @@ QMenu::separator {{
 """
 
 
+_PROXY_STYLE_INSTANCE: NovaProxyStyle | None = None
+
+
 def apply_application_theme(app) -> None:
     """Install the shared palette and style once per QApplication instance."""
+    global _PROXY_STYLE_INSTANCE
     if app is None:
         return
     if not app.property("_nova_proxy_style_installed"):
-        app.setStyle(NovaProxyStyle())
+        _PROXY_STYLE_INSTANCE = NovaProxyStyle()
+        app.setStyle(_PROXY_STYLE_INSTANCE)
         app.setProperty("_nova_proxy_style_installed", True)
     app.setPalette(create_palette())
     app.setStyleSheet(APPLICATION_STYLESHEET)
