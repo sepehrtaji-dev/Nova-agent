@@ -12,6 +12,7 @@ on the model's memory of a list it saw once.
 from __future__ import annotations
 
 import inspect
+import re
 
 
 def _field(metadata, key, default=None):
