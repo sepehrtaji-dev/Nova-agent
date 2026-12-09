@@ -28,6 +28,38 @@ class OllamaNativeThinkingTests(unittest.TestCase):
             self.assertTrue(brain.supports_thinking())
             show.assert_called_once_with("gemma4:latest")
 
+    def test_raw_show_fallback_preserves_thinking_metadata_missing_from_sdk_model(self):
+        import json
+
+        class LegacyShowResponse:
+            capabilities = ["completion", "thinking"]
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "thinking": {"values": ["low", "medium", "high"], "default": "medium"},
+                    "capabilities": ["completion", "thinking"],
+                }).encode("utf-8")
+
+        brain = OllamaBrain(model="gemma4:latest")
+        with (
+            patch("model.ollama.ollama.show", return_value=LegacyShowResponse()),
+            patch("urllib.request.urlopen", return_value=FakeResponse()) as urlopen,
+        ):
+            capabilities = brain.get_model_capabilities()
+
+        self.assertEqual(capabilities["effort_levels"], ("low", "medium", "high"))
+        self.assertEqual(capabilities["default_effort"], "medium")
+        request = urlopen.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/api/show"))
+        self.assertEqual(json.loads(request.data), {"model": "gemma4:latest"})
+
     def test_does_not_enable_thinking_for_models_without_support(self):
         brain = OllamaBrain(model="plain-model")
         with patch("model.ollama.ollama.show", return_value={
