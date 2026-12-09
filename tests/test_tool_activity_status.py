@@ -51,7 +51,7 @@ class ActivityMappingTests(unittest.TestCase):
     def test_known_tools_map_to_human_verbs(self):
         self.assertEqual(activity_for("web_search"), "Searching the web")
         self.assertEqual(activity_for("read_file"), "Reading the file")
-        self.assertEqual(activity_for("write_file"), "Writing the file")
+        self.assertEqual(activity_for("write_file"), "Writing file")
         self.assertEqual(activity_for("edit_file"), "Editing the file")
         self.assertEqual(activity_for("find_files"), "Finding files")
         self.assertEqual(activity_for("list_files"), "Listing files")
