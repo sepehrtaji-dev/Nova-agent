@@ -469,6 +469,146 @@ class TaskPlanWidget(QFrame):
         self.setVisible(bool(steps))
 
 
+class ActivityTimelineWidget(QFrame):
+    """Visible, ordered lifecycle trace for the current agent turn."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("activityTimeline")
+        self.setStyleSheet(
+            f"QFrame#activityTimeline {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}"
+        )
+        self._entries = []
+        self._by_id = {}
+        self._active_phase_id = None
+        self._root = QVBoxLayout(self)
+        self._root.setContentsMargins(12, 9, 12, 10)
+        self._root.setSpacing(7)
+        header = QHBoxLayout()
+        title = QLabel("ACTIVITY")
+        title.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1px; border: none;"
+        )
+        header.addWidget(title)
+        header.addStretch(1)
+        self._state = QLabel("RUNNING")
+        self._state.setStyleSheet(
+            f"color: {ACCENT}; font-size: 9px; font-weight: 750; border: none;"
+        )
+        header.addWidget(self._state)
+        self._root.addLayout(header)
+        self._rows = QVBoxLayout()
+        self._rows.setContentsMargins(0, 0, 0, 0)
+        self._rows.setSpacing(5)
+        self._root.addLayout(self._rows)
+        self.setVisible(False)
+
+    def add_phase(self, label, event_id=None):
+        self.add_event({
+            "kind": "phase",
+            "id": event_id or ("phase-" + uuid.uuid4().hex),
+            "label": str(label or "Working"),
+            "state": "running",
+        })
+
+    def add_event(self, event):
+        if not isinstance(event, dict):
+            return
+        kind = str(event.get("kind") or "tool")
+        event_id = str(event.get("id") or uuid.uuid4().hex)
+        state = str(event.get("state") or "running").casefold()
+        label = str(event.get("label") or event.get("tool") or "Working")[:100]
+        detail = str(event.get("detail") or "")[:140]
+
+        if kind == "phase":
+            current = self._by_id.get(self._active_phase_id)
+            if current and current.get("state") == "running":
+                if current.get("label") == label:
+                    return
+                current["state"] = "completed"
+            self._active_phase_id = event_id
+        elif state == "running":
+            current = self._by_id.get(self._active_phase_id)
+            if current and current.get("state") == "running":
+                current["state"] = "completed"
+            self._active_phase_id = None
+
+        entry = self._by_id.get(event_id)
+        if entry is None:
+            entry = {
+                "id": event_id,
+                "kind": kind,
+                "label": label,
+                "detail": detail,
+                "state": state,
+                "verification": str(event.get("verification") or ""),
+            }
+            self._entries.append(entry)
+            self._by_id[event_id] = entry
+        else:
+            entry.update({
+                "label": label or entry.get("label", ""),
+                "detail": detail or entry.get("detail", ""),
+                "state": state,
+                "verification": str(event.get("verification") or entry.get("verification") or ""),
+            })
+        # Keep the live trace bounded for very long agent sessions.
+        while len(self._entries) > 16:
+            removed = self._entries.pop(0)
+            self._by_id.pop(removed["id"], None)
+        self._render_rows()
+
+    def finish(self, final_state="completed"):
+        for entry in self._entries:
+            if entry.get("state") == "running":
+                entry["state"] = final_state
+        self._active_phase_id = None
+        self._state.setText(
+            "FAILED" if final_state == "failed"
+            else "STOPPED" if final_state == "cancelled"
+            else "COMPLETED"
+        )
+        self._state.setStyleSheet(
+            f"color: {ERROR if final_state == 'failed' else TEXT_MUTED}; font-size: 9px; font-weight: 750; border: none;"
+        )
+        self._render_rows()
+
+    def _render_rows(self):
+        while self._rows.count():
+            item = self._rows.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for entry in self._entries:
+            state = entry.get("state", "running")
+            marker = "✓" if state == "completed" else "!" if state in {"failed", "error"} else "◌"
+            color = SUCCESS if state == "completed" else ERROR if state in {"failed", "error"} else ACCENT
+            row = QWidget(self)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(8)
+            icon = QLabel(marker)
+            icon.setFixedWidth(13)
+            icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+            icon.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: 800; border: none;")
+            row_layout.addWidget(icon)
+            text_column = QVBoxLayout()
+            text_column.setContentsMargins(0, 0, 0, 0)
+            text_column.setSpacing(1)
+            label = QLabel(entry.get("label", "Working"))
+            label.setTextFormat(Qt.PlainText)
+            label.setStyleSheet(f"color: {TEXT}; font-size: 11px; font-weight: 650; border: none;")
+            text_column.addWidget(label)
+            detail_text = entry.get("detail", "")
+            if detail_text:
+                detail = QLabel(detail_text)
+                detail.setTextFormat(Qt.PlainText)
+                detail.setWordWrap(True)
+                detail.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
+                text_column.addWidget(detail)
+            row_layout.addLayout(text_column, 1)
+            self._rows.addWidget(row)
+        self.setVisible(bool(self._entries))
+
+
 class ModelDiscoveryWorker(QThread):
     """Discover Ollama models without blocking the GUI event loop."""
     models_ready = Signal(list)
@@ -1725,6 +1865,7 @@ class NovaWindow(QMainWindow):
         self._context_full = False
         self.thinking_panel = None
         self.task_plan_panel = None
+        self.activity_panel = None
         self.thinking_enabled = False
         self.streaming_message = None
         self.attachments = []
@@ -2471,6 +2612,7 @@ class NovaWindow(QMainWindow):
 
     def _render_current_chat(self):
         self.task_plan_panel = None
+        self.activity_panel = None
         messages = self._restore_core_memory(self.current_chat_id) if self.current_chat_id else []
         while self.chat_container_layout.count():
             item = self.chat_container_layout.takeAt(0)
@@ -2499,6 +2641,22 @@ class NovaWindow(QMainWindow):
         if stretch:
             self.chat_container_layout.addItem(stretch)
         self._scroll_chat_to_bottom()
+
+    def _clear_activity_panel(self):
+        if self.activity_panel is not None:
+            self.chat_container_layout.removeWidget(self.activity_panel)
+            self.activity_panel.deleteLater()
+            self.activity_panel = None
+
+    def _insert_activity_panel(self):
+        if self.activity_panel is not None:
+            return self.activity_panel
+        stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
+        self.activity_panel = ActivityTimelineWidget()
+        self.chat_container_layout.addWidget(self.activity_panel)
+        if stretch:
+            self.chat_container_layout.addItem(stretch)
+        return self.activity_panel
 
     def _clear_task_plan_panel(self):
         if self.task_plan_panel is not None:
@@ -2982,6 +3140,8 @@ class NovaWindow(QMainWindow):
         self.send_button.setFixedSize(58, 32)
         self.send_button.setToolTip("Stop generation")
         self._answer_started = False
+        self._clear_activity_panel()
+        self._insert_activity_panel().add_phase("Thinking", event_id="model-start")
         self._set_activity("Thinking")
 
         self._apply_effort(self._effort)
@@ -3044,6 +3204,15 @@ class NovaWindow(QMainWindow):
             self.send_button.setToolTip("Context full. Start a new chat to continue.")
             self._set_activity("Context full — start a new chat")
             return
+        if message.startswith("AGENT_ACTIVITY:"):
+            try:
+                event = json.loads(message[len("AGENT_ACTIVITY:"):])
+            except (TypeError, ValueError):
+                return
+            if isinstance(event, dict):
+                self._insert_activity_panel().add_event(event)
+                self._scroll_chat_to_bottom()
+            return
         if message.startswith("TASK_PLAN:"):
             try:
                 plan = json.loads(message[len("TASK_PLAN:"):])
@@ -3065,6 +3234,8 @@ class NovaWindow(QMainWindow):
         if message.startswith("MODEL_ANSWER_DELTA:"):
             if not self._answer_started:
                 self._answer_started = True
+                if self.activity_panel is not None:
+                    self.activity_panel.add_phase("Writing response", event_id="writing-response")
                 # If the reasoning card already finished (the approach-preview
                 # path), separate it from the reply now. If it is still live
                 # (a reasoning model streaming native thinking interleaved with
@@ -3217,6 +3388,8 @@ class NovaWindow(QMainWindow):
         self._finish_request()
 
     def _on_failed(self, error):
+        if self.activity_panel is not None:
+            self.activity_panel.finish("failed")
         self._discard_streaming_message()
         self._separate_thinking_panel_from_reply()
         text = f"I hit an internal error.\n\nError: {error}"
@@ -3226,6 +3399,8 @@ class NovaWindow(QMainWindow):
         self._finish_request()
 
     def _on_cancelled(self):
+        if self.activity_panel is not None:
+            self.activity_panel.finish("cancelled")
         self._discard_streaming_message()
         self._separate_thinking_panel_from_reply()
         self._add_message("nova", "Generation stopped.")
@@ -3241,6 +3416,8 @@ class NovaWindow(QMainWindow):
             self.thread = None
 
     def _finish_request(self):
+        if self.activity_panel is not None:
+            self.activity_panel.finish("completed")
         self.busy = False
         if not bool(getattr(self, "_context_full", False)):
             self._refresh_context_meter()
