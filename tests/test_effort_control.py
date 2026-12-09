@@ -22,6 +22,7 @@ class EffortAwareBrainTests(unittest.TestCase):
         backend = Mock(spec=OpenAICompatibleBrain)
         wrapped = EffortAwareBrain(backend)
         wrapped.set_model_capabilities(capabilities(levels))
+        wrapped.set_effort("medium")
         return backend, wrapped
 
     def test_remote_medium_sends_the_advertised_reasoning_effort(self):
