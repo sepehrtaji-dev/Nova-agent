@@ -326,6 +326,13 @@ class NovaCore:
                     + ", ".join(noviqx["registered_tools"]) + "."
                 )
             if noviqx["status"] == "configured_not_yet_verified":
+                if "get_me" in noviqx["registered_tools"]:
+                    lines.append(
+                        "When asked which GitHub account or organization NoviqX is "
+                        "connected to, call the get_me tool and report its returned "
+                        "installation account, App identity, and granted permissions. "
+                        "Do not guess the human who configured the App."
+                    )
                 lines.extend([
                     "For authenticated GitHub file operations, select "
                     "noviqx_github_get_file to read the target file and obtain "
