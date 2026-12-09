@@ -9,6 +9,7 @@ from integrations.noviqx.github_api import (
     GitHubAPIError, NOVIQX_AGENT_OPERATIONS, NoviqXGitHub,
 )
 from integrations.noviqx.registry_tools import NoviqXGitHubTools
+from agent.tool_awareness import select_tools_for_request
 from tools import load_tools
 
 
@@ -173,6 +174,38 @@ class NoviqXAgentOperationTests(unittest.TestCase):
             method = getattr(adapter, operation)
             payload = json.loads(method({"repo": "owner/repo"}))
             self.assertEqual(payload["operation"], operation)
+
+    def test_request_scoping_hides_github_catalogue_from_unrelated_turns(self):
+        allowed = {
+            "web_search", "read_file", "get_me",
+            "noviqx_github_get_repository", "noviqx_github_search_code",
+            "noviqx_github_list_issues", "noviqx_github_get_issue",
+            "noviqx_github_get_pull_request", "noviqx_github_merge_pull_request",
+            "noviqx_github_list_workflow_jobs", "noviqx_github_list_secret_scanning_alerts",
+        }
+        selected = select_tools_for_request(None, "What is the Sigma notation?", allowed)
+        self.assertIn("web_search", selected)
+        self.assertNotIn("get_me", selected)
+        self.assertFalse(any(name.startswith("noviqx_github_") for name in selected))
+
+    def test_request_scoping_exposes_relevant_pr_and_ci_tools(self):
+        allowed = {
+            "read_file", "get_me",
+            "noviqx_github_get_repository", "noviqx_github_search_code",
+            "noviqx_github_get_pull_request", "noviqx_github_list_pull_request_files",
+            "noviqx_github_merge_pull_request", "noviqx_github_list_workflow_jobs",
+            "noviqx_github_dispatch_workflow", "noviqx_github_list_secret_scanning_alerts",
+        }
+        selected = select_tools_for_request(
+            None, "Inspect this GitHub pull request and check its CI workflow jobs.", allowed
+        )
+        self.assertIn("noviqx_github_get_repository", selected)
+        self.assertIn("noviqx_github_get_pull_request", selected)
+        self.assertIn("noviqx_github_list_pull_request_files", selected)
+        self.assertIn("noviqx_github_list_workflow_jobs", selected)
+        self.assertNotIn("noviqx_github_merge_pull_request", selected)
+        self.assertNotIn("noviqx_github_dispatch_workflow", selected)
+        self.assertNotIn("noviqx_github_list_secret_scanning_alerts", selected)
 
     def test_live_tool_registry_loads_every_operation(self):
         registry = load_tools()
