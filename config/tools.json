@@ -2366,6 +2366,211 @@
         },
         "additionalProperties": false
       }
+    },
+    {
+      "name": "noviqx_github_search_repositories",
+      "description": "Search GitHub repositories available to the NoviqX installation by name, description, or topic.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "search_repositories",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_commit",
+      "description": "Read commit metadata, author, message, verification, and changed-file summary.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_commit",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "commit_sha"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit_sha": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_check_runs_for_ref",
+      "description": "List GitHub Check Runs for a branch or commit SHA to inspect CI and required checks.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_check_runs_for_ref",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "ref"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_commit_statuses",
+      "description": "List legacy commit status contexts for a branch or commit SHA.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_commit_statuses",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "ref"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_commit_combined_status",
+      "description": "Read the combined commit status for a branch or commit SHA.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_commit_combined_status",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "ref"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_workflow_run_artifacts",
+      "description": "List artifacts produced by a GitHub Actions workflow run, including names and expiration metadata.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_workflow_run_artifacts",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "run_id"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
     }
   ],
   "default_access": {
