@@ -40,6 +40,27 @@ TOOL_ACTIVITIES = {
     "update_plan": "Updating the task list",
 }
 
+# Keep the manifest coverage map complete for diagnostics and UI tests. The
+# request-specific labels below still provide more precise live descriptions.
+for _operation in (
+    "search_code", "list_branches", "get_branch", "list_commits", "list_tags",
+    "compare_commits", "get_tree", "get_issue", "update_issue",
+    "list_issue_comments", "create_issue_comment", "add_issue_labels",
+    "add_issue_assignees", "list_labels", "list_milestones", "create_milestone",
+    "list_pull_requests", "list_pull_request_files", "list_pull_request_commits",
+    "list_pull_request_reviews", "list_pull_request_review_comments",
+    "submit_pull_request_review", "create_pull_request_review_comment",
+    "update_pull_request", "merge_pull_request", "list_workflows", "get_workflow",
+    "get_workflow_run", "list_workflow_jobs", "rerun_workflow",
+    "cancel_workflow_run", "dispatch_workflow", "list_releases",
+    "get_latest_release", "create_release", "list_dependabot_alerts",
+    "list_code_scanning_alerts", "list_secret_scanning_alerts",
+    "list_repository_collaborators", "create_file", "delete_file",
+):
+    TOOL_ACTIVITIES.setdefault(
+        "noviqx_github_" + _operation, "Working with GitHub"
+    )
+
 # Fallback prefixes for tools registered outside the manifest default set
 # (custom registries, plugins) whose names still hint at their purpose.
 PREFIX_ACTIVITIES = (
