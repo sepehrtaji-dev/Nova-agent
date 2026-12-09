@@ -9,6 +9,7 @@ from integrations.noviqx.github_api import (
     GitHubAPIError, NOVIQX_AGENT_OPERATIONS, NoviqXGitHub,
 )
 from integrations.noviqx.registry_tools import NoviqXGitHubTools
+from tools import load_tools
 
 
 class Response:
@@ -172,6 +173,14 @@ class NoviqXAgentOperationTests(unittest.TestCase):
             method = getattr(adapter, operation)
             payload = json.loads(method({"repo": "owner/repo"}))
             self.assertEqual(payload["operation"], operation)
+
+    def test_live_tool_registry_loads_every_operation(self):
+        registry = load_tools()
+        for operation in NOVIQX_AGENT_OPERATIONS:
+            name = "noviqx_github_" + operation
+            self.assertTrue(registry.exists(name), name)
+        self.assertTrue(registry.exists("noviqx_github_create_file"))
+        self.assertTrue(registry.exists("noviqx_github_delete_file"))
 
     def test_manifest_registers_each_operation_with_closed_schema(self):
         manifest = json.loads(Path("config/tools.json").read_text(encoding="utf-8"))
