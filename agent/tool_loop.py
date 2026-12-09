@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import re
 
-from agent.activity import THINKING_ACTIVITY, format_activity
+from agent.activity import (
+    THINKING_ACTIVITY, format_activity, format_activity_event, format_phase_event,
+)
 from agent.cancellation import raise_if_cancelled
 from tools.task_plan import normalize_plan
 from agent.context_budget import (
@@ -244,7 +246,7 @@ class ToolCallingLoop:
             return validator(name, arguments)
         return True, None
 
-    def _execute_call(self, name, arguments, context):
+    def _execute_call(self, name, arguments, context, call_id=None):
         if name not in self.allowed_tools:
             return {"ok": False, "error": f"Tool '{name}' is disabled by session permissions."}
         try:
@@ -261,7 +263,9 @@ class ToolCallingLoop:
         # ("Searching the web…", "Reading the file…") instead of raw tool
         # names flickering past.
         self._check_cancelled()
+        activity_id = str(call_id or f"{name}-{id(arguments)}")
         self._status(format_activity(name))
+        self._status(format_activity_event(name, "running", activity_id, prepared))
         try:
             result = self.tools.execute(name, encoded)
         except Exception as exc:
@@ -270,6 +274,7 @@ class ToolCallingLoop:
             # a successfully executed tool (and even let a permissive verifier
             # confirm the exception text).
             self._status(f"Tool failed: {name}")
+            self._status(format_activity_event(name, "failed", activity_id, prepared))
             self._check_cancelled()
             return {
                 "ok": False,
@@ -284,6 +289,7 @@ class ToolCallingLoop:
         # verifier must never be able to "confirm" an exception message.
         if result.startswith("Tool execution error:"):
             self._status(f"Tool failed: {name}")
+            self._status(format_activity_event(name, "failed", activity_id, prepared))
             return {"ok": False, "error": result}
 
         verification = None
@@ -308,6 +314,10 @@ class ToolCallingLoop:
                 pass
 
         self._status(f"{'Confirmed' if confirmed else 'Executed; verification ' + str(status)}: {name}")
+        activity_state = "failed" if str(status).casefold() == "failed" else "completed"
+        self._status(format_activity_event(
+            name, activity_state, activity_id, prepared, verification=status,
+        ))
         output = result
         if len(output) > self.MAX_RESULT_CHARS:
             output = output[:self.MAX_RESULT_CHARS] + "\n[Tool output truncated by Nova to keep the model context bounded.]"
@@ -571,6 +581,7 @@ class ToolCallingLoop:
                 self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
                 return answer
             self._status(THINKING_ACTIVITY)
+            self._status(format_phase_event("Thinking"))
             turn_definitions = definitions
             if focus_tools:
                 narrowed = [
@@ -727,6 +738,7 @@ class ToolCallingLoop:
                         call_counts[call_key] = call_counts.get(call_key, 0) + 1
                     result = self._execute_call(
                         name, arguments, self._call_context(user_message, messages),
+                        call_id=normalized["id"],
                     )
 
                 if name == "update_plan" and result.get("ok"):
@@ -772,6 +784,7 @@ class ToolCallingLoop:
                     "content": json.dumps(result, ensure_ascii=False, default=str),
                 })
                 self._status(THINKING_ACTIVITY)
+                self._status(format_phase_event("Thinking"))
 
             # Enough research, or a tool that is spent or unavailable: stop offering
             # it and put only the tools that finish the request in front of the model.
