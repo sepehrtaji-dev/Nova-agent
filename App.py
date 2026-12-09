@@ -68,6 +68,7 @@ from storage.chat_store import ChatStore
 from ui.theme import (
     ACCENT,
     ACCENT_BORDER,
+    ACCENT_HOVER,
     ACCENT_SOFT,
     BG_HOVER,
     BG_INPUT,
@@ -280,7 +281,7 @@ class CodeBlock(QFrame):
 
         editor = QPlainTextEdit()
         editor.setObjectName("codeBlockEditor")
-        editor.setStyleSheet(f"QPlainTextEdit {{ background: transparent; color: {TEXT}; border: none; padding: 14px; selection-background-color: #493568; }}")
+        editor.setStyleSheet(f"QPlainTextEdit {{ background: transparent; color: {TEXT}; border: none; padding: 14px; selection-background-color: {ACCENT_SOFT}; }}")
         editor.setReadOnly(True)
         editor.setPlainText(code)
         editor.setLineWrapMode(QPlainTextEdit.NoWrap)
@@ -303,7 +304,7 @@ class MarkdownLabel(QTextBrowser):
         self.setFrameShape(QFrame.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setStyleSheet("QTextBrowser { background: transparent; border: none; color: #c9d1d9; }")
+        self.setStyleSheet(f"QTextBrowser {{ background: transparent; border: none; color: {TEXT}; }}")
         self.document().setDocumentMargin(0)
         text_option = QTextOption()
         text_option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
@@ -312,12 +313,12 @@ class MarkdownLabel(QTextBrowser):
         
         body_style = f"""
         body {{ font-family: 'Segoe UI', sans-serif; font-size: {max(17, int(font_size))}px; color: {TEXT}; line-height: 1.68; }}
-        h1, h2, h3, h4 {{ color: #f2eaff; margin: 22px 0 10px 0; font-weight: 750; }}
+        h1, h2, h3, h4 {{ color: {TEXT}; margin: 22px 0 10px 0; font-weight: 700; }}
         h1 {{ font-size: 27px; }} h2 {{ font-size: 23px; }} h3 {{ font-size: 20px; }} h4 {{ font-size: 18px; }}
-        strong {{ color: #ffffff; font-weight: 750; }}
-        em {{ color: #d7c5f5; }}
-        code {{ background: {BG_INPUT}; color: #e2ccff; padding: 3px 6px; border: 1px solid {BORDER}; border-radius: 5px; font-family: 'Cascadia Code', monospace; font-size: .92em; }}
-        a {{ color: #c2a2ff; text-decoration: none; }}
+        strong {{ color: {TEXT}; font-weight: 700; }}
+        em {{ color: {ACCENT_HOVER}; }}
+        code {{ background: {BG_INPUT}; color: {ACCENT_HOVER}; padding: 3px 6px; border: 1px solid {BORDER}; border-radius: 5px; font-family: 'Cascadia Code', monospace; font-size: .92em; }}
+        a {{ color: {ACCENT_HOVER}; text-decoration: none; }}
         p {{ margin: 8px 0 15px 0; white-space: normal; }}
         li {{ margin: 5px 0; padding-left: 3px; }}
         td, th {{ vertical-align: top; }}
@@ -763,7 +764,7 @@ class ContextUsageMeter(QToolButton):
         painter.setPen(track)
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(ring)
-        color = "#ef4444" if self._percent >= 90 else "#f59e0b" if self._percent >= 70 else ACCENT
+        color = ERROR if self._percent >= 90 else WARNING if self._percent >= 70 else ACCENT
         arc = QPen(QColor(color), 3, Qt.SolidLine, Qt.RoundCap)
         painter.setPen(arc)
         painter.drawArc(ring, 90 * 16, -int(360 * 16 * self._percent / 100))
@@ -782,7 +783,7 @@ class _PulseDot(QWidget):
     and never reparses a stylesheet.
     """
 
-    _COLORS = (ACCENT, "#9b8cff", "#c084fc", "#9b8cff")
+    _COLORS = (ACCENT, ACCENT_HOVER, ACCENT, ACCENT_HOVER)
     _RADII = (4, 5, 6, 5)
 
     def __init__(self, parent=None):
@@ -1017,7 +1018,7 @@ class MessageWidget(QFrame):
 class EffortSlider(QSlider):
     """Six-stop slider with a softly animated halo around the active level."""
 
-    LEVEL_COLORS = ("#8b949e", "#79c0ff", "#58a6ff", "#a78bfa", "#c084fc", "#f0abfc")
+    LEVEL_COLORS = (TEXT_MUTED, "#7f8a9b", "#9aa5b5", ACCENT, ACCENT_HOVER, "#d0c4e5")
 
     def __init__(self, parent=None):
         super().__init__(Qt.Horizontal, parent)
@@ -1094,14 +1095,14 @@ class EffortSlider(QSlider):
                     painter.setPen(QPen(QColor(190, 160, 255, 170 + int(pulse * 70)), 1.4))
                     painter.drawEllipse(center, 8 + pulse * 2.5, 8 + pulse * 2.5)
                     painter.setPen(Qt.NoPen)
-                    painter.setBrush(QColor("#e8d8ff"))
+                    painter.setBrush(QColor(ACCENT_HOVER))
                     painter.drawEllipse(center, 3.8, 3.8)
                     for spark in range(4):
                         angle = self._phase * 1.25 + spark * (math.pi / 2)
                         orbit = 12 + pulse * 2
                         sx = x + math.cos(angle) * orbit
                         sy = y + math.sin(angle) * orbit
-                        painter.setBrush(QColor("#c7a5ff"))
+                        painter.setBrush(QColor(ACCENT))
                         painter.drawEllipse(QPointF(sx, sy), 1.5, 1.5)
                 else:
                     halo = QColor(color)
@@ -1140,11 +1141,11 @@ class EffortSelector(QWidget):
         self._slider.setFixedHeight(52)
         self._slider.setStyleSheet(f"""
             QSlider {{ border: none; background: transparent; padding: 0 20px; }}
-            QSlider::groove:horizontal {{ height: 3px; background: #41454b; border-radius: 2px; }}
-            QSlider::sub-page:horizontal {{ background: #777b84; border-radius: 2px; }}
-            QSlider::handle:horizontal {{ background: #e8e8eb; border: 2px solid #777b84; width: 12px; height: 12px; margin: -6px 0; border-radius: 7px; }}
-            QSlider::handle:horizontal:hover {{ border-color: #ffffff; }}
-            QSlider::add-page:horizontal {{ background: #41454b; }}
+            QSlider::groove:horizontal {{ height: 3px; background: {BORDER}; border-radius: 2px; }}
+            QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+            QSlider::handle:horizontal {{ background: {TEXT}; border: 2px solid {ACCENT_BORDER}; width: 12px; height: 12px; margin: -6px 0; border-radius: 6px; }}
+            QSlider::handle:horizontal:hover {{ border-color: {ACCENT_HOVER}; }}
+            QSlider::add-page:horizontal {{ background: {BORDER}; }}
         """)
         self._slider.valueChanged.connect(self._changed)
         layout.addWidget(self._slider)
@@ -1244,12 +1245,12 @@ class ModelSettingsDialog(QDialog):
         self.setStyleSheet(f"""
             QDialog#settingsDialog {{ background: {BG_MAIN}; color: {TEXT}; }}
             QLabel {{ color: {TEXT}; }}
-            QLineEdit {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 10px 12px; min-height: 22px; selection-background-color: #304c70; }}
+            QLineEdit {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 10px 12px; min-height: 22px; selection-background-color: {ACCENT_SOFT}; }}
             QLineEdit:focus {{ border: 1px solid {ACCENT}; }}
             QRadioButton {{ color: {TEXT}; spacing: 9px; padding: 7px 2px; }}
             QRadioButton::indicator {{ width: 16px; height: 16px; }}
             QPushButton {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 9px; padding: 9px 16px; min-width: 86px; }}
-            QPushButton:hover {{ background: #203044; border-color: #7355a2; }}
+            QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; }}
         """)
 
         self._settings = dict(settings)
@@ -1273,7 +1274,7 @@ class ModelSettingsDialog(QDialog):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        scroll.setStyleSheet(f"QScrollArea#settingsScrollArea {{ background: transparent; border: none; }} QScrollBar:vertical {{ background: {BG_MAIN}; width: 9px; margin: 4px 2px; }} QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 28px; }} QScrollBar::handle:vertical:hover {{ background: #40536a; }} QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}")
+        scroll.setStyleSheet(f"QScrollArea#settingsScrollArea {{ background: transparent; border: none; }} QScrollBar:vertical {{ background: {BG_MAIN}; width: 9px; margin: 4px 2px; }} QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 28px; }} QScrollBar::handle:vertical:hover {{ background: {BG_HOVER}; }} QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}")
         content = QWidget()
         content.setObjectName("settingsContent")
         layout = QVBoxLayout(content)
@@ -1345,7 +1346,7 @@ class ModelSettingsDialog(QDialog):
         layout.addWidget(remote_title)
         self.remote_list = QListWidget()
         self.remote_list.setMaximumHeight(100)
-        self.remote_list.setStyleSheet(f"QListWidget {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; }} QListWidget::item {{ padding: 7px; border-radius: 5px; }} QListWidget::item:selected {{ background: #26364b; }}")
+        self.remote_list.setStyleSheet(f"QListWidget {{ background: {BG_PANEL}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; }} QListWidget::item {{ padding: 7px; border-radius: 5px; }} QListWidget::item:selected {{ background: {BG_SELECTED}; border: 1px solid {ACCENT_BORDER}; }}")
         for profile in self._remote_profiles:
             if isinstance(profile, dict):
                 self.remote_list.addItem(str(profile.get("name", "Remote model")) + "  ·  " + str(profile.get("model", "")))
@@ -1757,7 +1758,7 @@ class NovaWindow(QMainWindow):
         self.chat_list.setSpacing(4)
         self.chat_list.setTextElideMode(Qt.ElideRight)
         self.chat_list.setUniformItemSizes(True)
-        self.chat_list.setStyleSheet(f"QListWidget {{ background: transparent; border: none; outline: none; }} QListWidget::item {{ color: {TEXT_MUTED}; padding: 0 11px; min-height: 38px; border: 1px solid transparent; border-radius: 8px; }} QListWidget::item:hover {{ background: {BG_INPUT}; color: {TEXT}; }} QListWidget::item:selected {{ background: #211832; color: {TEXT}; border: 1px solid #61458c; }}")
+        self.chat_list.setStyleSheet(f"QListWidget {{ background: transparent; border: none; outline: none; }} QListWidget::item {{ color: {TEXT_MUTED}; padding: 0 11px; min-height: 38px; border: 1px solid transparent; border-radius: 8px; }} QListWidget::item:hover {{ background: {BG_HOVER}; color: {TEXT}; }} QListWidget::item:selected {{ background: {BG_SELECTED}; color: {TEXT}; border: 1px solid {ACCENT_BORDER}; }}")
         self.chat_list.itemClicked.connect(self._on_chat_selected)
         sidebar_layout.addWidget(self.chat_list, 1)
 
@@ -1778,7 +1779,7 @@ class NovaWindow(QMainWindow):
             QTabWidget#workspaceViews::pane {{ border: none; background: {BG_MAIN}; }}
             QTabBar::tab {{ color: {TEXT_MUTED}; background: {BG_PANEL}; border: 1px solid {BORDER}; border-bottom: none; padding: 7px 17px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; font-size: 11px; }}
             QTabBar::tab:selected {{ color: {TEXT}; background: {BG_INPUT}; border-color: {ACCENT}; }}
-            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: #211832; }}
+            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {BG_HOVER}; }}
         """)
         workspace_page = QWidget()
         self.workspace_page = workspace_page
@@ -1940,11 +1941,11 @@ class NovaWindow(QMainWindow):
 
         self.model_selector.setMinimumHeight(32)
         self.model_selector.setMaximumWidth(330)
-        self.model_selector.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {BORDER}; border-radius: 8px; padding: 0 9px; color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_INPUT}; border-color: #7355a2; color: {TEXT}; }}")
+        self.model_selector.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {BORDER}; border-radius: 7px; padding: 0 9px; color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; color: {TEXT}; }}")
         controls.addWidget(self.model_selector)
 
         self.send_button = QPushButton()
-        self.send_button.setStyleSheet(f"QPushButton {{ background: {ACCENT}; border: none; border-radius: 10px; }} QPushButton:hover {{ background: #a0bcff; }} QPushButton:pressed {{ background: #6f91e8; }} QPushButton:disabled {{ background: {BORDER}; }}")
+        self.send_button.setStyleSheet(f"QPushButton {{ background: {ACCENT}; border: none; border-radius: 8px; }} QPushButton:hover {{ background: {ACCENT_HOVER}; }} QPushButton:pressed {{ background: {ACCENT_BORDER}; }} QPushButton:disabled {{ background: {BORDER}; }}")
         self.send_button.setIcon(make_icon("arrow_up", BG_MAIN, 17, 2.5))
         self.send_button.setFixedSize(32, 32)
         self.send_button.setToolTip("Send message")
@@ -2111,9 +2112,9 @@ class NovaWindow(QMainWindow):
         button.setFixedSize(20, 20)
         button.setFocusPolicy(Qt.NoFocus)
         button.setStyleSheet(
-            "QToolButton { color: #9aa9b8; background: transparent; border: none; "
+            "QToolButton { color: {TEXT_MUTED}; background: transparent; border: none; "
             "border-radius: 6px; font-size: 16px; font-weight: 500; padding: 0px; }"
-            "QToolButton:hover { color: #e6edf3; background: #3a4654; }"
+            "QToolButton:hover { color: {TEXT}; background: {BG_HOVER}; }"
         )
         container_layout.addWidget(button)
         button.clicked.connect(
