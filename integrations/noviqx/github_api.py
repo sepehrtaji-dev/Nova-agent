@@ -334,7 +334,7 @@ class NoviqXGitHub:
             value = arguments[key]
             if key == "repo":
                 values[key] = self._repo(value)
-            elif key in {"number", "run_id", "workflow_id", "job_id"}:
+            elif key in {"number", "run_id", "job_id"}:
                 if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                     raise ValueError(f"{key} must be a positive integer.")
                 values[key] = str(value)
@@ -367,9 +367,27 @@ class NoviqXGitHub:
             else:
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"{key} must be a non-empty string.")
+                if key in {"branch", "base", "head", "ref"}:
+                    value = self._safe_branch(value)
+                if key == "path":
+                    value = self._safe_file_path(value)
                 values[key] = value
 
-        encoded = {}
+        enum_values = {
+            "state": {"open", "closed", "all", "merged", "draft"},
+            "direction": {"asc", "desc"},
+            "merge_method": {"merge", "squash", "rebase"},
+            "event": {"COMMENT", "APPROVE", "REQUEST_CHANGES"},
+            "side": {"LEFT", "RIGHT"},
+            "start_side": {"LEFT", "RIGHT"},
+            "affiliation": {"outside", "direct", "all"},
+            "permission": {"pull", "triage", "push", "maintain", "admin"},
+        }
+        for key, allowed_values in enum_values.items():
+            if key in values and values[key] not in allowed_values:
+                raise ValueError(f"{key} must be one of: {', '.join(sorted(allowed_values))}.")
+
+        encoded = {
         for key in spec.get("path_fields", ()):
             value = values[key]
             if key == "repo":
