@@ -94,6 +94,53 @@ def activity_for(name, arguments=None):
         return "Writing file"
     if lowered == "get_me":
         return "get_me"
+    if lowered.startswith("noviqx_github_"):
+        action = lowered.removeprefix("noviqx_github_")
+        labels = {
+            "search_code": "Searching GitHub code",
+            "list_branches": "Listing GitHub branches",
+            "get_branch": "Reading GitHub branch",
+            "list_commits": "Inspecting commit history",
+            "list_tags": "Listing Git tags",
+            "compare_commits": "Comparing Git revisions",
+            "get_tree": "Inspecting repository tree",
+            "get_issue": "Reading GitHub issue",
+            "update_issue": "Updating GitHub issue",
+            "list_issue_comments": "Reading issue discussion",
+            "create_issue_comment": "Posting issue comment",
+            "add_issue_labels": "Applying issue labels",
+            "set_issue_assignees": "Assigning GitHub issue",
+            "list_labels": "Listing repository labels",
+            "list_milestones": "Listing milestones",
+            "create_milestone": "Creating milestone",
+            "list_pull_requests": "Listing pull requests",
+            "list_pull_request_files": "Inspecting pull request files",
+            "list_pull_request_commits": "Inspecting pull request commits",
+            "list_pull_request_reviews": "Reading pull request reviews",
+            "list_pull_request_review_comments": "Reading code review comments",
+            "submit_pull_request_review": "Submitting pull request review",
+            "create_pull_request_review_comment": "Commenting on code diff",
+            "update_pull_request": "Updating pull request",
+            "merge_pull_request": "Merging pull request",
+            "list_workflows": "Listing GitHub workflows",
+            "get_workflow": "Reading workflow configuration",
+            "get_workflow_run": "Inspecting workflow run",
+            "list_workflow_jobs": "Inspecting CI jobs",
+            "rerun_workflow": "Rerunning GitHub Actions",
+            "cancel_workflow_run": "Cancelling workflow run",
+            "dispatch_workflow": "Dispatching GitHub workflow",
+            "list_releases": "Listing GitHub releases",
+            "get_latest_release": "Reading latest release",
+            "create_release": "Creating GitHub release",
+            "list_dependabot_alerts": "Checking Dependabot alerts",
+            "list_code_scanning_alerts": "Checking code scanning alerts",
+            "list_secret_scanning_alerts": "Checking secret scanning alerts",
+            "list_repository_collaborators": "Checking repository collaborators",
+            "create_file": "Creating GitHub file",
+            "delete_file": "Deleting GitHub file",
+        }
+        if action in labels:
+            return labels[action]
 
     exact = TOOL_ACTIVITIES.get(name)
     if exact:
@@ -111,6 +158,8 @@ def activity_detail(name, arguments=None):
     if lowered == "web_search":
         query = " ".join(str(args.get("query") or "").split())
         return query[:100]
+    if lowered == "noviqx_github_search_code":
+        return " ".join(str(args.get("query") or "").split())[:100]
     if lowered == "web_fetch":
         try:
             parsed = urlsplit(str(args.get("url") or ""))
