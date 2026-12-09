@@ -102,12 +102,17 @@ class EffortAwareBrain:
         )
         result.pop("reasoning_effort", None)
         result.pop("effort", None)
-        if request_thinking and self.effort != "off" and self.effort in allowed_levels:
+        # Effort selects the model's inference depth. Think controls whether a
+        # provider-labelled summary is surfaced; it must not silently erase the
+        # user's chosen depth on providers where reasoning is always available.
+        if supports_thinking and self.effort != "off" and self.effort in allowed_levels:
             from model.anthropic import AnthropicBrain
             if isinstance(self.brain, AnthropicBrain):
                 result["effort"] = self.effort
             else:
                 result["reasoning_effort"] = self.effort
+        elif request_thinking and not allowed_levels:
+            result["enable_reasoning"] = True
         return result
 
     @property
