@@ -94,6 +94,51 @@ class TestNoviqXAuth(unittest.TestCase):
             client.get_repository("../bad")
 
 
+    def test_get_me_uses_app_jwt_and_returns_installation_account(self):
+        calls = []
+
+        class FakeAuth:
+            api_root = "https://api.github.com"
+            installation_id = "179860235"
+
+            def create_app_jwt(self):
+                return "short-lived-app-jwt"
+
+            def get_installation_token(self):
+                raise AssertionError("App installation metadata must use an App JWT")
+
+        payload = {
+            "id": 179860235,
+            "app_id": 5667949,
+            "app_slug": "noviqx",
+            "target_type": "User",
+            "repository_selection": "selected",
+            "account": {
+                "login": "sepehrtaji-dev",
+                "type": "User",
+                "html_url": "https://github.com/sepehrtaji-dev",
+                "avatar_url": "https://avatars.githubusercontent.com/u/1",
+            },
+            "permissions": {"contents": "write", "metadata": "read"},
+            "events": ["push"],
+            "suspended_at": None,
+        }
+
+        def opener(request, timeout):
+            calls.append(request)
+            return _Response(payload)
+
+        client = NoviqXGitHub(auth=FakeAuth(), opener=opener)
+        result = client.get_me()
+
+        self.assertEqual(calls[0].method, "GET")
+        self.assertTrue(calls[0].full_url.endswith("/app/installations/179860235"))
+        self.assertEqual(calls[0].headers["Authorization"], "Bearer short-lived-app-jwt")
+        self.assertEqual(result["identity_type"], "github_app_installation")
+        self.assertEqual(result["app"]["bot_login"], "noviqx[bot]")
+        self.assertEqual(result["installation"]["account"]["login"], "sepehrtaji-dev")
+        self.assertEqual(result["installation"]["permissions"]["contents"], "write")
+
     def test_get_file_decodes_contents_and_returns_blob_sha(self):
         payload = {
             "type": "file",
