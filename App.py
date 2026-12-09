@@ -86,9 +86,6 @@ from ui.theme import (
     UI_FONT_FAMILY,
 )
 
-EFFORT_LEVELS = ("off", "low", "medium", "high", "max", "novacode")
-EFFORT_LABELS = ("Off", "Low", "Medium", "High", "Max", "NovaCode")
-
 DEFAULT_ACCESS = load_default_access()
 CAPABILITY_DEFINITIONS = load_capability_definitions()
 
@@ -529,6 +526,79 @@ class RemoteModelDiscoveryWorker(QThread):
                 # The saved profile model remains available as a fallback.
                 continue
         self.catalogs_ready.emit(catalogs)
+
+
+class ModelCapabilityWorker(QThread):
+    capabilities_ready = Signal(object, object)
+
+    def __init__(self, core, parent=None):
+        super().__init__(parent)
+        self.core = core
+
+    def run(self):
+        capabilities = {
+            "supports_thinking": False,
+            "effort_levels": (),
+            "supports_effort": False,
+            "default_effort": None,
+            "can_disable_thinking": True,
+            "summary_channel": False,
+            "source": "model-capabilities-unverified",
+        }
+        try:
+            from model.capabilities import (
+                anthropic_model_capabilities,
+                ollama_model_capabilities,
+                openai_compatible_model_capabilities,
+            )
+            wrapped = getattr(self.core, "brain", None)
+            brain = getattr(wrapped, "brain", wrapped)
+            model = str(getattr(brain, "model", "") or "").strip()
+            backend_name = type(brain).__name__
+
+            if backend_name == "OllamaBrain":
+                import ollama
+                capabilities = ollama_model_capabilities(ollama.show(model))
+            elif backend_name == "AnthropicBrain":
+                capabilities = anthropic_model_capabilities(model)
+            elif backend_name == "OpenAICompatibleBrain":
+                supported_parameters = []
+                base_url = str(getattr(brain, "base_url", "") or "").strip().rstrip("/")
+                api_key = str(getattr(brain, "api_key", "") or "").strip()
+                if base_url and api_key:
+                    endpoint_base = base_url if base_url.endswith("/v1") else base_url + "/v1"
+                    request = urllib.request.Request(
+                        endpoint_base + "/models",
+                        headers={
+                            "Authorization": "Bearer " + api_key,
+                            "Accept": "application/json",
+                            "User-Agent": "NovaAgent/2.4",
+                        },
+                        method="GET",
+                    )
+                    with urllib.request.urlopen(request, timeout=4.0) as response:
+                        payload = json.loads(response.read().decode("utf-8", "replace"))
+                    entries = payload.get("data", []) if isinstance(payload, dict) else []
+                    if not isinstance(entries, list) and isinstance(payload, dict):
+                        entries = payload.get("models", [])
+                    wanted = model.casefold()
+                    for entry in entries if isinstance(entries, list) else []:
+                        if not isinstance(entry, dict):
+                            continue
+                        entry_id = str(entry.get("id") or entry.get("name") or "").strip()
+                        if entry_id.casefold() == wanted:
+                            values = entry.get("supported_parameters", [])
+                            if isinstance(values, list):
+                                supported_parameters = values
+                            break
+                capabilities = openai_compatible_model_capabilities(
+                    model,
+                    supported_parameters=supported_parameters,
+                    base_url=base_url,
+                )
+        except Exception:
+            pass
+        self.capabilities_ready.emit(self.core, capabilities)
 
 
 class AgentWorker(QThread):
@@ -1030,6 +1100,7 @@ class EffortSlider(QSlider):
         self._pulse_timer = QTimer(self)
         self._pulse_timer.setInterval(40)
         self._pulse_timer.timeout.connect(self._advance_pulse)
+        self.setTracking(True)
         self.valueChanged.connect(self._animate_level)
 
     @Property(float)
@@ -1042,6 +1113,10 @@ class EffortSlider(QSlider):
         self.update()
 
     def _animate_level(self, value):
+        if self.isSliderDown():
+            self._level_animation.stop()
+            self.visualValue = float(value)
+            return
         self._level_animation.stop()
         self._level_animation.setStartValue(self._visual_value)
         self._level_animation.setEndValue(float(value))
@@ -1061,128 +1136,140 @@ class EffortSlider(QSlider):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        option = QStyleOptionSlider()
-        self.initStyleOption(option)
-        groove = self.style().subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderGroove, self)
-        handle = self.style().subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderHandle, self)
         if self.maximum() <= self.minimum():
             return
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        groove = self.style().subControlRect(
+            QStyle.CC_Slider, option, QStyle.SC_SliderGroove, self
+        )
+        handle = self.style().subControlRect(
+            QStyle.CC_Slider, option, QStyle.SC_SliderHandle, self
+        )
         left = groove.left() + handle.width() / 2
         right = groove.right() - handle.width() / 2
         y = groove.center().y()
+        span = max(1, self.maximum() - self.minimum())
+        visual_index = max(float(self.minimum()), min(float(self.maximum()), self._visual_value))
+        active_index = int(round(visual_index))
+        active_x = left + (right - left) * (visual_index - self.minimum()) / span
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        visual_index = max(0.0, min(float(self.maximum()), self._visual_value))
-        active_index = int(round(visual_index))
-        active_x = left + (right - left) * visual_index / (self.maximum() - self.minimum())
-        for index, color_hex in enumerate(self.LEVEL_COLORS):
-            x = left + (right - left) * index / (self.maximum() - self.minimum())
-            color = QColor(color_hex)
+        for index in range(self.minimum(), self.maximum() + 1):
+            x = left + (right - left) * (index - self.minimum()) / span
+            color = QColor(self.LEVEL_COLORS[min(index, len(self.LEVEL_COLORS) - 1)])
             if index == active_index:
                 x = active_x
                 pulse = (math.sin(self._phase) + 1.0) / 2.0
+                halo = QColor(color)
+                halo.setAlpha(int(35 + pulse * 35))
                 painter.setPen(Qt.NoPen)
-                if index == self.maximum():
-                    center = QPointF(x, y)
-                    radius = 17 + pulse * 5
-                    glow = QRadialGradient(center, radius)
-                    glow.setColorAt(0.0, QColor(190, 150, 255, 125))
-                    glow.setColorAt(0.42, QColor(130, 110, 255, 62))
-                    glow.setColorAt(1.0, QColor(130, 110, 255, 0))
-                    painter.setBrush(glow)
-                    painter.drawEllipse(center, radius, radius)
-                    painter.setBrush(Qt.NoBrush)
-                    painter.setPen(QPen(QColor(190, 160, 255, 170 + int(pulse * 70)), 1.4))
-                    painter.drawEllipse(center, 8 + pulse * 2.5, 8 + pulse * 2.5)
-                    painter.setPen(Qt.NoPen)
-                    painter.setBrush(QColor(ACCENT_HOVER))
-                    painter.drawEllipse(center, 3.8, 3.8)
-                    for spark in range(4):
-                        angle = self._phase * 1.25 + spark * (math.pi / 2)
-                        orbit = 12 + pulse * 2
-                        sx = x + math.cos(angle) * orbit
-                        sy = y + math.sin(angle) * orbit
-                        painter.setBrush(QColor(ACCENT))
-                        painter.drawEllipse(QPointF(sx, sy), 1.5, 1.5)
-                else:
-                    halo = QColor(color)
-                    halo.setAlpha(int(45 + pulse * 55))
-                    painter.setBrush(halo)
-                    painter.drawEllipse(QPointF(x, y), 7 + pulse * 3, 7 + pulse * 3)
-                    painter.setBrush(color)
-                    painter.drawEllipse(QPointF(x, y), 3.2, 3.2)
+                painter.setBrush(halo)
+                painter.drawEllipse(QPointF(x, y), 7.0 + pulse * 1.3, 7.0 + pulse * 1.3)
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(x, y), 3.4, 3.4)
             else:
-                color.setAlpha(150)
+                color.setAlpha(145)
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(color)
                 painter.drawEllipse(QPointF(x, y), 2.0, 2.0)
         painter.end()
 
 
+
 class EffortSelector(QWidget):
     changed = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, levels=None):
         super().__init__(parent)
+        self._levels = []
         self.setStyleSheet("QWidget { background: transparent; border: none; }")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        layout.setSpacing(3)
 
         self._slider = EffortSlider()
-        self._slider.setRange(0, len(EFFORT_LEVELS) - 1)
-        self._slider.setValue(2)
+        self._slider.setRange(0, 0)
+        self._slider.setSingleStep(1)
+        self._slider.setPageStep(1)
         self._slider.setTickPosition(QSlider.TicksBelow)
         self._slider.setTickInterval(1)
-        # Reserve breathing room around the animated NovaCode halo. The
-        # handle sits inside this padded track, so its glow/sparks aren't
-        # clipped by QSlider's paint boundary at the final stop.
-        self._slider.setFixedWidth(340)
-        self._slider.setFixedHeight(52)
+        self._slider.setFixedWidth(360)
+        self._slider.setFixedHeight(46)
         self._slider.setStyleSheet(f"""
             QSlider {{ border: none; background: transparent; padding: 0 20px; }}
             QSlider::groove:horizontal {{ height: 3px; background: {BORDER}; border-radius: 2px; }}
             QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
-            QSlider::handle:horizontal {{ background: {TEXT}; border: 2px solid {ACCENT_BORDER}; width: 12px; height: 12px; margin: -6px 0; border-radius: 6px; }}
+            QSlider::handle:horizontal {{ background: {TEXT}; border: 2px solid {ACCENT_BORDER}; width: 13px; height: 13px; margin: -6px 0; border-radius: 7px; }}
             QSlider::handle:horizontal:hover {{ border-color: {ACCENT_HOVER}; }}
             QSlider::add-page:horizontal {{ background: {BORDER}; }}
         """)
         self._slider.valueChanged.connect(self._changed)
         layout.addWidget(self._slider)
 
-        labels = QHBoxLayout()
-        # Match the slider's handle-center travel: the handle cannot reach
-        # the widget edges, so labels need the same inset to sit under each stop.
-        labels.setContentsMargins(29, 0, 29, 0)
-        labels.setSpacing(0)
-        for label_text in ("Off", "Low", "Med", "High", "Max", "Nova"):
-            label = QLabel(label_text)
+        self._labels_host = QWidget()
+        self._labels = QHBoxLayout(self._labels_host)
+        self._labels.setContentsMargins(27, 0, 27, 0)
+        self._labels.setSpacing(0)
+        layout.addWidget(self._labels_host)
+        self.set_levels(levels or [])
+
+    def set_levels(self, levels, selected=None):
+        from model.capabilities import effort_label
+        allowed = []
+        for value in levels or ():
+            value = str(value).strip().casefold()
+            if value and value not in allowed:
+                allowed.append(value)
+        self._levels = allowed
+
+        self._slider.blockSignals(True)
+        self._slider.setRange(0, max(0, len(allowed) - 1))
+        self._slider.setEnabled(len(allowed) > 1)
+        self._slider.setVisible(len(allowed) > 1)
+        self._slider.setValue(allowed.index(selected) if selected in allowed else 0)
+        self._slider.visualValue = float(self._slider.value())
+        self._slider.blockSignals(False)
+
+        while self._labels.count():
+            item = self._labels.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for value in allowed:
+            label = QLabel(effort_label(value))
             label.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
             label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; background: transparent; border: none;")
-            labels.addWidget(label, 1)
-        layout.addLayout(labels)
-        self._set_aura(2)
+            label.setStyleSheet(
+                f"color: {TEXT_MUTED}; font-size: 10px; background: transparent; border: none;"
+            )
+            self._labels.addWidget(label, 1)
+        self._labels_host.setVisible(bool(allowed))
+        self.setVisible(bool(allowed))
+        self._set_aura(self._slider.value())
 
     def _set_aura(self, index):
-        colors = EffortSlider.LEVEL_COLORS
         self._slider.setProperty("activeLevel", index)
         self._slider.update()
 
     def _changed(self, index):
-        self._set_aura(index)
-        self.changed.emit(EFFORT_LEVELS[index])
+        if 0 <= index < len(self._levels):
+            self._set_aura(index)
+            self.changed.emit(self._levels[index])
 
     def value(self):
-        return EFFORT_LEVELS[self._slider.value()]
+        return self._levels[self._slider.value()] if self._levels else None
 
     def set_value(self, name):
-        if name in EFFORT_LEVELS:
-            index = EFFORT_LEVELS.index(name)
-            self._slider.blockSignals(True)
-            self._slider.setValue(index)
-            self._slider.blockSignals(False)
-            self._set_aura(index)
+        if name not in self._levels:
+            return
+        index = self._levels.index(name)
+        self._slider.blockSignals(True)
+        self._slider.setValue(index)
+        self._slider.visualValue = float(index)
+        self._slider.blockSignals(False)
+        self._set_aura(index)
+
 
 
 class RemoteModelDialog(QDialog):
