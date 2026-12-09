@@ -139,6 +139,24 @@ class TestNoviqXAuth(unittest.TestCase):
         self.assertEqual(result["installation"]["account"]["login"], "sepehrtaji-dev")
         self.assertEqual(result["installation"]["permissions"]["contents"], "write")
 
+    def test_list_issues_filters_pull_requests_from_github_issues_endpoint(self):
+        class FakeAuth:
+            api_root = "https://api.github.com"
+
+            def get_installation_token(self):
+                return "test-token"
+
+        payload = [
+            {"number": 1, "title": "Actual issue"},
+            {"number": 2, "title": "A pull request", "pull_request": {"url": "https://api.github.com/pr/2"}},
+        ]
+        client = NoviqXGitHub(
+            auth=FakeAuth(),
+            opener=lambda request, timeout: _Response(payload),
+        )
+        result = client.list_issues("owner/repo")
+        self.assertEqual([item["number"] for item in result], [1])
+
     def test_get_file_decodes_contents_and_returns_blob_sha(self):
         payload = {
             "type": "file",
