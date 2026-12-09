@@ -817,6 +817,1552 @@
           }
         }
       }
+    },
+    {
+      "name": "noviqx_github_search_code",
+      "description": "Search GitHub code visible to the NoviqX installation. Use repository qualifiers such as repo:owner/name.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "search_code",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_branches",
+      "description": "List branches and commit heads in a repository.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_branches",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_branch",
+      "description": "Read branch metadata and its current commit.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_branch",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "branch"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_commits",
+      "description": "List repository commits, optionally filtered by ref, path, or date range.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_commits",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "since": {
+            "type": "string",
+            "minLength": 1
+          },
+          "until": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_tags",
+      "description": "List repository tags.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_tags",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_compare_commits",
+      "description": "Compare two branches, tags, or commit SHAs and inspect changed files and commit counts.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "compare_commits",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "base",
+          "head"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1
+          },
+          "head": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_tree",
+      "description": "Read a Git tree by SHA; set recursive=true to inspect the repository tree.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_tree",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "tree_sha"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tree_sha": {
+            "type": "string",
+            "minLength": 1
+          },
+          "recursive": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_issue",
+      "description": "Read one issue, including labels, assignees, milestone, and state.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_issue",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_update_issue",
+      "description": "Update issue metadata. Only change fields explicitly requested by the user.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "update_issue",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "state_reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "milestone": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_issue_comments",
+      "description": "List comments on an issue.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_issue_comments",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_issue_comment",
+      "description": "Post a comment to an issue. Do not post unless the user requested it.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_issue_comment",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "body"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_add_issue_labels",
+      "description": "Add labels to an issue without replacing existing labels.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "add_issue_labels",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "labels"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_set_issue_assignees",
+      "description": "Add assignees to an issue.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "set_issue_assignees",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "assignees"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_labels",
+      "description": "List repository labels.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_labels",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_milestones",
+      "description": "List repository milestones.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_milestones",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_milestone",
+      "description": "Create a repository milestone.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_milestone",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "title"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "due_on": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_pull_requests",
+      "description": "List pull requests with state and branch filters.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_pull_requests",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "sort": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direction": {
+            "type": "string",
+            "minLength": 1
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1
+          },
+          "head": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_pull_request_files",
+      "description": "List changed files in a pull request.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_pull_request_files",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_pull_request_commits",
+      "description": "List commits included in a pull request.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_pull_request_commits",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_pull_request_reviews",
+      "description": "List submitted reviews on a pull request.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_pull_request_reviews",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_pull_request_review_comments",
+      "description": "List inline review comments on a pull request.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_pull_request_review_comments",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_submit_pull_request_review",
+      "description": "Submit a PR review. APPROVE and REQUEST_CHANGES require explicit user instruction; otherwise use COMMENT.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "submit_pull_request_review",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "event"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "event": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "comments": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_pull_request_review_comment",
+      "description": "Post an inline review comment on a specific diff line. Only post when asked.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_pull_request_review_comment",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "body",
+          "path",
+          "line",
+          "side"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "side": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "start_side": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_update_pull_request",
+      "description": "Update PR title, body, base branch, or open/closed state.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "update_pull_request",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maintainer_can_modify": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_merge_pull_request",
+      "description": "Merge a pull request. Never merge unless the user explicitly asks for that specific PR to be merged.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "merge_pull_request",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "merge_method": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit_title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit_message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_workflows",
+      "description": "List GitHub Actions workflows configured in a repository.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_workflows",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_workflow",
+      "description": "Read one Actions workflow by numeric ID or filename.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_workflow",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "workflow_id"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_workflow_run",
+      "description": "Read a workflow run's status, conclusion, branch, commit, and timing.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_workflow_run",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "run_id"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_workflow_jobs",
+      "description": "List jobs and steps for a workflow run.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_workflow_jobs",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "run_id"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_rerun_workflow",
+      "description": "Rerun a workflow run. Only rerun when requested.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "rerun_workflow",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "run_id"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_cancel_workflow_run",
+      "description": "Cancel a workflow run. Only cancel when requested.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "cancel_workflow_run",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "run_id"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_dispatch_workflow",
+      "description": "Dispatch a workflow on a selected ref with optional inputs. Only dispatch when requested.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "dispatch_workflow",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "workflow_id",
+          "ref"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "inputs": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_releases",
+      "description": "List repository releases.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_releases",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_latest_release",
+      "description": "Read the latest published release.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_latest_release",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_release",
+      "description": "Create a GitHub release. Only publish/create releases when explicitly requested.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_release",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "tag_name"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tag_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "prerelease": {
+            "type": "boolean"
+          },
+          "target_commitish": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_dependabot_alerts",
+      "description": "Read Dependabot vulnerability alerts; requires the App's Dependabot alerts permission.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_dependabot_alerts",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_code_scanning_alerts",
+      "description": "Read code-scanning alerts; requires the App's security-events permission.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_code_scanning_alerts",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "tool_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_secret_scanning_alerts",
+      "description": "Read secret-scanning alerts; requires the App's secret-scanning alerts permission.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_secret_scanning_alerts",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "State filter accepted by the selected GitHub endpoint."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_repository_collaborators",
+      "description": "List repository collaborators and their permissions.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_repository_collaborators",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "affiliation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "permission": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_file",
+      "description": "Create a new repository file on a selected branch. Refuses to overwrite an existing file; use update_file for existing files.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_file",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "path",
+          "content",
+          "message",
+          "branch"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_delete_file",
+      "description": "Delete a repository file only after reading it and supplying its current blob SHA. Destructive: require explicit user instruction.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "delete_file",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "path",
+          "message",
+          "branch",
+          "expected_sha"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected_sha": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
     }
   ],
   "default_access": {
