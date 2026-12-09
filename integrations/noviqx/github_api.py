@@ -121,6 +121,7 @@ class NoviqXGitHub:
             "installation": {
                 "id": data.get("id"),
                 "account": {
+                    "id": account.get("id"),
                     "login": str(account.get("login")),
                     "type": str(account.get("type") or data.get("target_type") or ""),
                     "html_url": account.get("html_url"),
