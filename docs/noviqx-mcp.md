@@ -46,9 +46,17 @@ The server uses stdio; do not launch it in shared network mode.
 
 ## Nova ToolRegistry integration
 
-Nova registers three NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
+Nova registers ten NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
 
 - `get_me`: report the NoviqX GitHub App identity, installation target account or organization, repository-selection mode, and granted permissions. This reports the App installation identity, not the human who configured it.
+- `noviqx_github_get_repository`: read repository metadata and its default branch.
+- `noviqx_github_list_issues`: list issues only; pull requests are filtered out.
+- `noviqx_github_get_pull_request`: read pull-request details.
+- `noviqx_github_list_workflow_runs`: inspect recent Actions runs.
+- `noviqx_github_create_branch`: create a branch from an existing branch.
+- `noviqx_github_create_issue`: create a repository issue.
+- `noviqx_github_create_pull_request`: create a draft pull request.
+- `noviqx_github_get_file` and `noviqx_github_update_file`: read and safely update repository files.
 
 - `noviqx_github_get_file`: read a remote file and obtain its current blob SHA.
 - `noviqx_github_update_file`: update an existing file using that SHA as
