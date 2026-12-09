@@ -35,7 +35,7 @@ class NoviqXGitHub:
             raise ValueError("repo must be owner/name.")
         return "/".join(parts)
 
-    def request(self, method, path, *, payload=None, query=None, include_status=False):
+    def request(self, method, path, *, payload=None, query=None, include_status=False, as_app=False):
         if (not isinstance(path, str) or not path.startswith("/")
                 or path.startswith("//") or ".." in path.split("/")
                 or any(ord(char) < 32 for char in path)):
@@ -46,7 +46,12 @@ class NoviqXGitHub:
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
 
         for attempt in range(2):
-            token = self.auth.get_installation_token()
+            # App-level endpoints require an App JWT; ordinary repository calls
+            # continue to use the scoped installation access token.
+            token = (
+                self.auth.create_app_jwt()
+                if as_app else self.auth.get_installation_token()
+            )
             request = urllib.request.Request(
                 url, data=body, method=method.upper(),
                 headers={
@@ -70,6 +75,8 @@ class NoviqXGitHub:
                     return result
             except urllib.error.HTTPError as exc:
                 if exc.code == 401 and attempt == 0:
+                    if as_app:
+                        continue
                     invalidate = getattr(self.auth, "invalidate_token", None)
                     if callable(invalidate):
                         invalidate(token)
@@ -84,6 +91,48 @@ class NoviqXGitHub:
                 ) from exc
 
         raise GitHubAPIError("GitHub API request failed after token refresh.")
+
+    def get_me(self):
+        """Return the authenticated NoviqX App and its installation account.
+
+        GitHub App installation credentials identify the App installation, not
+        the human who installed it. This endpoint uses the App JWT to read the
+        installation target and its granted permissions.
+        """
+        installation_id = str(getattr(self.auth, "installation_id", "") or "").strip()
+        if not installation_id.isdigit():
+            raise ValueError("A numeric NoviqX installation ID is required.")
+        data = self.request(
+            "GET", f"/app/installations/{installation_id}", as_app=True,
+        )
+        if not isinstance(data, dict):
+            raise GitHubAPIError("GitHub returned invalid installation metadata.")
+        account = data.get("account")
+        if not isinstance(account, dict) or not account.get("login"):
+            raise GitHubAPIError("GitHub installation metadata did not include its account.")
+        app_slug = str(data.get("app_slug") or "").strip()
+        return {
+            "identity_type": "github_app_installation",
+            "app": {
+                "id": data.get("app_id"),
+                "slug": app_slug or None,
+                "bot_login": f"{app_slug}[bot]" if app_slug else None,
+            },
+            "installation": {
+                "id": data.get("id"),
+                "account": {
+                    "login": str(account.get("login")),
+                    "type": str(account.get("type") or data.get("target_type") or ""),
+                    "html_url": account.get("html_url"),
+                    "avatar_url": account.get("avatar_url"),
+                },
+                "target_type": data.get("target_type"),
+                "repository_selection": data.get("repository_selection"),
+                "permissions": data.get("permissions") if isinstance(data.get("permissions"), dict) else {},
+                "events": data.get("events") if isinstance(data.get("events"), list) else [],
+                "suspended_at": data.get("suspended_at"),
+            },
+        }
 
     def get_repository(self, repo):
         return self.request("GET", f"/repos/{self._repo(repo)}")
