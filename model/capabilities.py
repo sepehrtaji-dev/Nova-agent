@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import re
 
-EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 EFFORT_LABELS = {
+    "none": "None",
     "minimal": "Minimal",
     "low": "Low",
     "medium": "Medium",
@@ -25,12 +26,16 @@ def _field(value, name, default=None):
 
 
 def _result(*, supports_thinking=False, effort_levels=(), source="unknown",
-            can_disable_thinking=True, summary_channel=False):
+            can_disable_thinking=True, summary_channel=False, default_effort=None):
     levels = tuple(value for value in EFFORT_ORDER if value in set(effort_levels))
+    default = str(default_effort or "").strip().casefold()
+    if default not in levels:
+        default = "medium" if "medium" in levels else (levels[0] if levels else None)
     return {
         "supports_thinking": bool(supports_thinking),
         "effort_levels": levels,
         "supports_effort": bool(levels),
+        "default_effort": default,
         "can_disable_thinking": bool(can_disable_thinking),
         "summary_channel": bool(summary_channel),
         "source": str(source),
@@ -49,15 +54,18 @@ def ollama_model_capabilities(info):
         }
         levels = named.intersection(EFFORT_ORDER)
         advertised_true = any(value is True for value in values)
-        # A string such as "false" is not a reasoning capability.
+        # Boolean [False, True] metadata describes a binary toggle; a list
+        # containing only [False] explicitly says this model cannot think.
         supports = bool(levels or advertised_true)
-        can_disable = any(value is False for value in values) or True
+        can_disable = any(value is False for value in values)
+        default = _field(metadata, "default", None)
         return _result(
             supports_thinking=supports,
             effort_levels=levels,
             source="ollama:/api/show",
             can_disable_thinking=can_disable,
             summary_channel=supports,
+            default_effort=default,
         )
 
     capabilities = _field(info, "capabilities", []) or []
@@ -65,6 +73,7 @@ def ollama_model_capabilities(info):
     return _result(
         supports_thinking=supports,
         source="ollama:/api/show",
+        can_disable_thinking=False,
         summary_channel=supports,
     )
 
@@ -114,11 +123,12 @@ def anthropic_model_capabilities(model):
     )
 
 def openai_compatible_model_capabilities(model, supported_parameters=None, base_url=""):
-    """Read OpenRouter-style supported_parameters or use narrow known model IDs.
+    """Resolve remote reasoning support without guessing a generic enum.
 
-    OpenAI-compatible /models endpoints are not required to publish capabilities.
-    When metadata is absent, only well-known reasoning model families are
-    recognized. Generic/unknown IDs are deliberately not guessed.
+    OpenAI-compatible /models endpoints may advertise that a parameter exists
+    without publishing its allowed values. In that case Think can be enabled,
+    but an effort slider is not fabricated. Exact effort enums are supplied
+    only for model IDs documented by the provider.
     """
     name = str(model or "").strip().casefold()
     params = {
@@ -126,44 +136,59 @@ def openai_compatible_model_capabilities(model, supported_parameters=None, base_
         for value in (supported_parameters or [])
         if isinstance(value, str) and str(value).strip()
     }
+    short_name = name.split("/")[-1]
+
+    documented_levels = {
+        "gpt-6.2-astra": ("low", "medium", "high", "xhigh", "max"),
+        "gpt-6.2-sol": ("low", "medium", "high", "xhigh", "max"),
+        "gpt-6.1-terra": ("none", "low", "medium", "high", "xhigh", "max"),
+        "gpt-6-luna": ("none", "low", "medium", "high", "xhigh", "max"),
+    }
+    for model_id, levels in documented_levels.items():
+        if short_name == model_id or short_name.startswith(model_id + "-"):
+            return _result(
+                supports_thinking=True,
+                effort_levels=levels,
+                default_effort="medium",
+                source="openai:official-model-documentation",
+                can_disable_thinking="none" in levels,
+                # Chat Completions does not guarantee a user-facing summary
+                # channel. Do not treat raw reasoning tokens as display data.
+                summary_channel=False,
+            )
+
     if "reasoning_effort" in params:
         return _result(
             supports_thinking=True,
-            effort_levels=("low", "medium", "high"),
             source="remote:/models.supported_parameters",
-            summary_channel=("reasoning" in params or "include_reasoning" in params),
+            can_disable_thinking=True,
+            summary_channel=bool({"reasoning", "include_reasoning", "reasoning_summary"} & params),
         )
-    if "reasoning" in params or "include_reasoning" in params:
+    if {"reasoning", "include_reasoning"} & params:
         return _result(
             supports_thinking=True,
             source="remote:/models.supported_parameters",
-            summary_channel=("reasoning" in params or "include_reasoning" in params),
+            can_disable_thinking=True,
+            summary_channel=bool({"reasoning", "include_reasoning", "reasoning_summary"} & params),
         )
 
-    # Direct OpenAI reasoning families. These are deliberately conservative
-    # common levels; provider/model variants may support additional values.
-    short_name = name.split("/")[-1]
+    # Older, well-known reasoning families are recognized as binary reasoning
+    # models; no model-specific effort choices are inferred for them.
     if re.match(r"^(?:o1|o3|o4)(?:-|$)", short_name):
         return _result(
             supports_thinking=True,
-            effort_levels=("low", "medium", "high"),
-            source="remote:known-openai-reasoning-family",
-            summary_channel=False,
-        )
-    if re.match(r"^gpt-[56](?:[.-]|$)", short_name):
-        return _result(
-            supports_thinking=True,
-            effort_levels=("low", "medium", "high"),
-            source="remote:known-openai-reasoning-family",
+            source="openai:known-reasoning-family",
+            can_disable_thinking=True,
             summary_channel=False,
         )
     if short_name in {"deepseek-reasoner", "deepseek-r1"}:
         return _result(
             supports_thinking=True,
             source="remote:known-reasoning-model",
+            can_disable_thinking=False,
             summary_channel=False,
         )
-    return _result(source="remote:model-metadata-unavailable")
+    return _result(source="remote:model-capabilities-unverified")
 
 
 def remote_model_capabilities(model, provider="openai", supported_parameters=None, base_url=""):
