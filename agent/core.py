@@ -321,9 +321,20 @@ class NovaCore:
                 f"NoviqX runtime status: {noviqx['status']}.",
             ])
             if noviqx["registered_tools"]:
+                registered = noviqx["registered_tools"]
+                core_tools = (
+                    "get_me",
+                    "noviqx_github_get_repository",
+                    "noviqx_github_get_file",
+                    "noviqx_github_update_file",
+                    "noviqx_github_create_branch",
+                )
+                visible = [name for name in core_tools if name in registered]
                 lines.append(
-                    "NoviqX tools registered in this runtime: "
-                    + ", ".join(noviqx["registered_tools"]) + "."
+                    f"NoviqX has {len(registered)} registered GitHub tools. "
+                    "The request-scoped live tool list below shows the relevant "
+                    "operations for this turn. Core tools: "
+                    + ", ".join(visible) + "."
                 )
             if noviqx["status"] == "configured_not_yet_verified":
                 if "get_me" in noviqx["registered_tools"]:
@@ -531,7 +542,7 @@ class NovaCore:
         way, derived from the registry rather than a hardcoded list.
         """
         try:
-            from agent.tool_awareness import render_for_prompt
+            from agent.tool_awareness import render_for_prompt, select_tools_for_request
         except Exception:
             return "Tool information is unavailable in this instance."
         try:
@@ -1588,7 +1599,7 @@ class NovaCore:
 
     def _ask_with_native_tool_calls(self, message):
         """Use a model-driven tool/result loop when the backend supports it."""
-        allowed = self._allowed_tools()
+        allowed = select_tools_for_request(self, message, self._allowed_tools())
         state = getattr(self, "execution_state", None)
         if isinstance(state, dict):
             state["last_run_state"] = {
@@ -1618,7 +1629,7 @@ class NovaCore:
             # (see ToolCallingLoop.run(history=...)) — chat models resolve
             # pronouns like "this"/"it" far better from real turns than from
             # a flattened transcript inside the user message.
-            "LIVE TOOL REGISTRY AND SESSION PERMISSIONS:\n" + render_for_prompt(self),
+            "LIVE TOOL REGISTRY AND SESSION PERMISSIONS:\n" + render_for_prompt(self, allowed_tools=allowed),
             "RELEVANT KNOWLEDGE:\n" + str(self.knowledge.get_context(message)),
             "RELEVANT SAVED USER MEMORY:\n" + self._long_memory_context(message),
             "RELEVANT PAST TOOL EXPERIENCES:\n" + self._episodic_context(message),
