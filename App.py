@@ -558,6 +558,8 @@ class ActivityTimelineWidget(QFrame):
         self._render_rows()
 
     def finish(self, final_state="completed"):
+        if self._state.text() in {"FAILED", "STOPPED"} and final_state == "completed":
+            return
         for entry in self._entries:
             if entry.get("state") == "running":
                 entry["state"] = final_state
