@@ -34,7 +34,7 @@ ERROR = "#c18484"
 
 
 class NovaProxyStyle(QProxyStyle):
-    """Keep Fusion's complete control drawing while normalizing key metrics."""
+    """Preserve the active platform style while normalizing a few UI metrics."""
 
     _METRICS = {
         QStyle.PM_DefaultFrameWidth: 1,
@@ -45,7 +45,7 @@ class NovaProxyStyle(QProxyStyle):
     }
 
     def __init__(self):
-        super().__init__("Fusion")
+        super().__init__()
 
     def pixelMetric(self, metric, option=None, widget=None):
         value = self._METRICS.get(metric)
