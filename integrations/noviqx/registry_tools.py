@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from integrations.noviqx.github_api import NoviqXGitHub
+from integrations.noviqx.github_api import NoviqXGitHub, NOVIQX_AGENT_OPERATIONS
 
 
 class NoviqXGitHubTools:
@@ -146,3 +146,58 @@ class NoviqXGitHubTools:
             "content_sha": file_data.get("sha") if isinstance(file_data, dict) else None,
             "html_url": file_data.get("html_url") if isinstance(file_data, dict) else None,
         }, ensure_ascii=False)
+
+
+    def create_file(self, input_data):
+        data = self._parse_input(input_data)
+        repo = self._required_text(data, "repo")
+        path = self._required_text(data, "path")
+        content = data.get("content")
+        if not isinstance(content, str):
+            raise ValueError("content must be a string.")
+        message = self._required_text(data, "message")
+        branch = self._required_text(data, "branch")
+        result = self.github.create_file(repo, path, content, message, branch)
+        commit = result.get("commit") if isinstance(result, dict) else {}
+        file_data = result.get("content") if isinstance(result, dict) else {}
+        return json.dumps({
+            "path": path, "branch": branch,
+            "commit_sha": commit.get("sha") if isinstance(commit, dict) else None,
+            "content_sha": file_data.get("sha") if isinstance(file_data, dict) else None,
+            "html_url": file_data.get("html_url") if isinstance(file_data, dict) else None,
+        }, ensure_ascii=False)
+
+    def delete_file(self, input_data):
+        data = self._parse_input(input_data)
+        repo = self._required_text(data, "repo")
+        path = self._required_text(data, "path")
+        message = self._required_text(data, "message")
+        branch = self._required_text(data, "branch")
+        expected_sha = self._required_text(data, "expected_sha")
+        result = self.github.delete_file(repo, path, message, branch, expected_sha)
+        commit = result.get("commit") if isinstance(result, dict) else {}
+        return json.dumps({
+            "path": path, "branch": branch,
+            "commit_sha": commit.get("sha") if isinstance(commit, dict) else None,
+        }, ensure_ascii=False)
+
+
+def _make_agent_operation_method(operation):
+    """Create a stable ToolRegistry method for one fixed allowlisted operation."""
+    def _operation(self, input_data):
+        data = self._parse_input(input_data)
+        result = self.github.execute_agent_operation(operation, data)
+        return json.dumps(result, ensure_ascii=False)
+    _operation.__name__ = operation
+    _operation.__doc__ = f"Run the allowlisted NoviqX GitHub {operation.replace('_', ' ')} operation."
+    return _operation
+
+
+# ToolRegistry resolves methods by name. Each method still delegates to a fixed
+# server-side operation; no model-provided URL, HTTP method, or endpoint is accepted.
+for _operation_name in NOVIQX_AGENT_OPERATIONS:
+    setattr(
+        NoviqXGitHubTools,
+        _operation_name,
+        _make_agent_operation_method(_operation_name),
+    )
