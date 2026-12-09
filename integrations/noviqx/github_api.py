@@ -10,6 +10,50 @@ import urllib.request
 
 from integrations.noviqx.auth import GitHubAppAuth
 
+# method/path templates are fixed here; model input can never supply an API URL.
+NOVIQX_AGENT_OPERATIONS = {
+    "search_code": {"method":"GET","path":"/search/code","required":["query"],"optional":["limit","page"],"query_fields":{"query":"q","limit":"per_page","page":"page"}},
+    "list_branches": {"method":"GET","path":"/repos/{repo}/branches","required":["repo"],"optional":["limit","page"],"path_fields":["repo"],"query_fields":{"limit":"per_page","page":"page"}},
+    "get_branch": {"method":"GET","path":"/repos/{repo}/branches/{branch}","required":["repo","branch"],"path_fields":["repo","branch"]},
+    "list_commits": {"method":"GET","path":"/repos/{repo}/commits","required":["repo"],"optional":["ref","path","since","until","limit","page"],"path_fields":["repo"],"query_fields":{"ref":"sha","path":"path","since":"since","until":"until","limit":"per_page","page":"page"}},
+    "list_tags": {"method":"GET","path":"/repos/{repo}/tags","required":["repo"],"optional":["limit","page"],"path_fields":["repo"],"query_fields":{"limit":"per_page","page":"page"}},
+    "compare_commits": {"method":"GET","path":"/repos/{repo}/compare/{base}...{head}","required":["repo","base","head"],"path_fields":["repo","base","head"]},
+    "get_tree": {"method":"GET","path":"/repos/{repo}/git/trees/{tree_sha}","required":["repo","tree_sha"],"optional":["recursive"],"path_fields":["repo","tree_sha"],"query_fields":{"recursive":"recursive"}},
+    "get_issue": {"method":"GET","path":"/repos/{repo}/issues/{number}","required":["repo","number"],"path_fields":["repo","number"]},
+    "update_issue": {"method":"PATCH","path":"/repos/{repo}/issues/{number}","required":["repo","number"],"optional":["title","body","state","state_reason","labels","assignees","milestone"],"path_fields":["repo","number"],"payload_fields":["title","body","state","state_reason","labels","assignees","milestone"]},
+    "list_issue_comments": {"method":"GET","path":"/repos/{repo}/issues/{number}/comments","required":["repo","number"],"optional":["limit","page"],"path_fields":["repo","number"],"query_fields":{"limit":"per_page","page":"page"}},
+    "create_issue_comment": {"method":"POST","path":"/repos/{repo}/issues/{number}/comments","required":["repo","number","body"],"path_fields":["repo","number"],"payload_fields":["body"]},
+    "add_issue_labels": {"method":"POST","path":"/repos/{repo}/issues/{number}/labels","required":["repo","number","labels"],"path_fields":["repo","number"],"payload_fields":["labels"]},
+    "set_issue_assignees": {"method":"POST","path":"/repos/{repo}/issues/{number}/assignees","required":["repo","number","assignees"],"path_fields":["repo","number"],"payload_fields":["assignees"]},
+    "list_labels": {"method":"GET","path":"/repos/{repo}/labels","required":["repo"],"optional":["limit","page"],"path_fields":["repo"],"query_fields":{"limit":"per_page","page":"page"}},
+    "list_milestones": {"method":"GET","path":"/repos/{repo}/milestones","required":["repo"],"optional":["state","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","limit":"per_page","page":"page"}},
+    "create_milestone": {"method":"POST","path":"/repos/{repo}/milestones","required":["repo","title"],"optional":["description","due_on","state"],"path_fields":["repo"],"payload_fields":["title","description","due_on","state"]},
+    "list_pull_requests": {"method":"GET","path":"/repos/{repo}/pulls","required":["repo"],"optional":["state","sort","direction","base","head","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","sort":"sort","direction":"direction","base":"base","head":"head","limit":"per_page","page":"page"}},
+    "list_pull_request_files": {"method":"GET","path":"/repos/{repo}/pulls/{number}/files","required":["repo","number"],"optional":["limit","page"],"path_fields":["repo","number"],"query_fields":{"limit":"per_page","page":"page"}},
+    "list_pull_request_commits": {"method":"GET","path":"/repos/{repo}/pulls/{number}/commits","required":["repo","number"],"optional":["limit","page"],"path_fields":["repo","number"],"query_fields":{"limit":"per_page","page":"page"}},
+    "list_pull_request_reviews": {"method":"GET","path":"/repos/{repo}/pulls/{number}/reviews","required":["repo","number"],"optional":["limit","page"],"path_fields":["repo","number"],"query_fields":{"limit":"per_page","page":"page"}},
+    "list_pull_request_review_comments": {"method":"GET","path":"/repos/{repo}/pulls/{number}/comments","required":["repo","number"],"optional":["limit","page"],"path_fields":["repo","number"],"query_fields":{"limit":"per_page","page":"page"}},
+    "submit_pull_request_review": {"method":"POST","path":"/repos/{repo}/pulls/{number}/reviews","required":["repo","number","event"],"optional":["body","comments"],"path_fields":["repo","number"],"payload_fields":["event","body","comments"]},
+    "create_pull_request_review_comment": {"method":"POST","path":"/repos/{repo}/pulls/{number}/comments","required":["repo","number","body","path","line","side"],"optional":["start_line","start_side","commit_id"],"path_fields":["repo","number"],"payload_fields":["body","path","line","side","start_line","start_side","commit_id"]},
+    "update_pull_request": {"method":"PATCH","path":"/repos/{repo}/pulls/{number}","required":["repo","number"],"optional":["title","body","state","base","maintainer_can_modify"],"path_fields":["repo","number"],"payload_fields":["title","body","state","base","maintainer_can_modify"]},
+    "merge_pull_request": {"method":"PUT","path":"/repos/{repo}/pulls/{number}/merge","required":["repo","number"],"optional":["merge_method","commit_title","commit_message","sha"],"path_fields":["repo","number"],"payload_fields":["merge_method","commit_title","commit_message","sha"]},
+    "list_workflows": {"method":"GET","path":"/repos/{repo}/actions/workflows","required":["repo"],"optional":["limit","page"],"path_fields":["repo"],"query_fields":{"limit":"per_page","page":"page"}},
+    "get_workflow": {"method":"GET","path":"/repos/{repo}/actions/workflows/{workflow_id}","required":["repo","workflow_id"],"path_fields":["repo","workflow_id"]},
+    "get_workflow_run": {"method":"GET","path":"/repos/{repo}/actions/runs/{run_id}","required":["repo","run_id"],"path_fields":["repo","run_id"]},
+    "list_workflow_jobs": {"method":"GET","path":"/repos/{repo}/actions/runs/{run_id}/jobs","required":["repo","run_id"],"optional":["limit","page"],"path_fields":["repo","run_id"],"query_fields":{"limit":"per_page","page":"page"}},
+    "rerun_workflow": {"method":"POST","path":"/repos/{repo}/actions/runs/{run_id}/rerun","required":["repo","run_id"],"path_fields":["repo","run_id"]},
+    "cancel_workflow_run": {"method":"POST","path":"/repos/{repo}/actions/runs/{run_id}/cancel","required":["repo","run_id"],"path_fields":["repo","run_id"]},
+    "dispatch_workflow": {"method":"POST","path":"/repos/{repo}/actions/workflows/{workflow_id}/dispatches","required":["repo","workflow_id","ref"],"optional":["inputs"],"path_fields":["repo","workflow_id"],"payload_fields":["ref","inputs"]},
+    "list_releases": {"method":"GET","path":"/repos/{repo}/releases","required":["repo"],"optional":["limit","page"],"path_fields":["repo"],"query_fields":{"limit":"per_page","page":"page"}},
+    "get_latest_release": {"method":"GET","path":"/repos/{repo}/releases/latest","required":["repo"],"path_fields":["repo"]},
+    "create_release": {"method":"POST","path":"/repos/{repo}/releases","required":["repo","tag_name"],"optional":["name","body","draft","prerelease","target_commitish"],"path_fields":["repo"],"payload_fields":["tag_name","name","body","draft","prerelease","target_commitish"]},
+    "list_dependabot_alerts": {"method":"GET","path":"/repos/{repo}/dependabot/alerts","required":["repo"],"optional":["state","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","limit":"per_page","page":"page"}},
+    "list_code_scanning_alerts": {"method":"GET","path":"/repos/{repo}/code-scanning/alerts","required":["repo"],"optional":["state","tool_name","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","tool_name":"tool_name","limit":"per_page","page":"page"}},
+    "list_secret_scanning_alerts": {"method":"GET","path":"/repos/{repo}/secret-scanning/alerts","required":["repo"],"optional":["state","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","limit":"per_page","page":"page"}},
+    "list_repository_collaborators": {"method":"GET","path":"/repos/{repo}/collaborators","required":["repo"],"optional":["affiliation","permission","limit","page"],"path_fields":["repo"],"query_fields":{"affiliation":"affiliation","permission":"permission","limit":"per_page","page":"page"}}
+}
+
+
 _REPO_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -265,6 +309,133 @@ class NoviqXGitHub:
             "http_status": http_status,
             "html_url": data.get("html_url"),
         }
+
+
+    # Explicitly allowlisted operations used by Nova's GitHub agent tools.
+    # This is deliberately not an arbitrary URL/proxy interface.
+    def execute_agent_operation(self, operation, arguments):
+        spec = NOVIQX_AGENT_OPERATIONS.get(operation)
+        if spec is None:
+            raise ValueError("Unsupported NoviqX GitHub operation.")
+        if not isinstance(arguments, dict):
+            raise ValueError("Operation arguments must be an object.")
+        allowed = set(spec.get("required", ())) | set(spec.get("optional", ()))
+        unknown = set(arguments) - allowed
+        if unknown:
+            raise ValueError("Unsupported argument(s): " + ", ".join(sorted(unknown)))
+        missing = [key for key in spec.get("required", ()) if key not in arguments]
+        if missing:
+            raise ValueError("Missing required argument(s): " + ", ".join(missing))
+
+        values = {}
+        for key in set(spec.get("required", ())) | set(spec.get("optional", ())):
+            if key not in arguments:
+                continue
+            value = arguments[key]
+            if key == "repo":
+                values[key] = self._repo(value)
+            elif key in {"number", "run_id", "workflow_id", "job_id"}:
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise ValueError(f"{key} must be a positive integer.")
+                values[key] = str(value)
+            elif key in {"limit", "page"}:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ValueError(f"{key} must be an integer.")
+                if key == "limit" and not 1 <= value <= 100:
+                    raise ValueError("limit must be between 1 and 100.")
+                if key == "page" and not 1 <= value <= 10000:
+                    raise ValueError("page must be between 1 and 10000.")
+                values[key] = value
+            elif key in {"labels", "assignees"}:
+                if not isinstance(value, list) or any(
+                    not isinstance(item, str) or not item.strip() for item in value
+                ):
+                    raise ValueError(f"{key} must be an array of non-empty strings.")
+                values[key] = value
+            elif key in {"inputs", "comments"}:
+                if not isinstance(value, (dict, list)):
+                    raise ValueError(f"{key} must be an object or array.")
+                values[key] = value
+            elif key in {"draft", "prerelease", "maintainer_can_modify", "recursive"}:
+                if not isinstance(value, bool):
+                    raise ValueError(f"{key} must be a boolean.")
+                values[key] = value
+            elif key in {"line", "start_line", "milestone"}:
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise ValueError(f"{key} must be a positive integer.")
+                values[key] = value
+            else:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{key} must be a non-empty string.")
+                values[key] = value
+
+        encoded = {}
+        for key in spec.get("path_fields", ()):
+            value = values[key]
+            if key == "repo":
+                encoded[key] = value
+            elif key in {"branch", "base", "head", "ref"}:
+                encoded[key] = urllib.parse.quote(self._safe_branch(value), safe="")
+            elif key in {"path"}:
+                encoded[key] = urllib.parse.quote(self._safe_file_path(value), safe="/")
+            else:
+                encoded[key] = urllib.parse.quote(str(value), safe="")
+        path = spec["path"].format(**encoded)
+
+        query = {}
+        for argument, parameter in spec.get("query_fields", {}).items():
+            if argument in values:
+                query[parameter] = min(values[argument], 100) if argument == "limit" else values[argument]
+        payload = {
+            field: values[field]
+            for field in spec.get("payload_fields", ())
+            if field in values
+        }
+        result = self.request(
+            spec["method"], path,
+            payload=payload or None,
+            query=query or None,
+        )
+        if operation == "list_issues":
+            if not isinstance(result, list):
+                raise GitHubAPIError("GitHub returned an invalid issues collection.")
+            return [item for item in result if isinstance(item, dict) and "pull_request" not in item]
+        return result
+
+    def create_file(self, repo, path, content, message, branch):
+        """Create a new file only; reject accidental replacement."""
+        safe_repo = self._repo(repo)
+        path = self._safe_file_path(path)
+        branch = self._safe_branch(branch)
+        endpoint = f"/repos/{safe_repo}/contents/{urllib.parse.quote(path, safe='/')}"
+        try:
+            self.request("GET", endpoint, query={"ref": branch})
+        except GitHubAPIError as exc:
+            if exc.status_code != 404:
+                raise
+        else:
+            raise GitHubAPIError("File already exists; use update_file with its current blob SHA.")
+        payload = {
+            "message": str(message)[:256],
+            "content": base64.b64encode(str(content).encode("utf-8")).decode("ascii"),
+            "branch": branch,
+        }
+        return self.request("PUT", endpoint, payload=payload)
+
+    def delete_file(self, repo, path, message, branch, expected_sha):
+        """Delete a file only when its current blob SHA matches the caller's read."""
+        safe_repo = self._repo(repo)
+        path = self._safe_file_path(path)
+        branch = self._safe_branch(branch)
+        if not isinstance(expected_sha, str) or not expected_sha.strip():
+            raise ValueError("expected_sha is required to delete a file.")
+        endpoint = f"/repos/{safe_repo}/contents/{urllib.parse.quote(path, safe='/')}"
+        current = self.request("GET", endpoint, query={"ref": branch})
+        if not isinstance(current, dict) or current.get("sha") != expected_sha:
+            raise GitHubAPIError("The remote file changed after it was read; refusing deletion.")
+        return self.request("DELETE", endpoint, payload={
+            "message": str(message)[:256], "sha": expected_sha, "branch": branch,
+        })
 
     def get_commit(self, repo, commit_sha):
         """Read commit metadata for independent author and commit verification."""
