@@ -1613,7 +1613,7 @@ class NovaCore:
             # still answer and can explain the tool situation when needed.
             return self._ask_without_tools(message)
 
-        from agent.tool_awareness import render_for_prompt
+        from agent.tool_awareness import render_for_prompt, select_tools_for_request
         self_knowledge = getattr(self, "self_knowledge", None)
         grounding = ""
         guarded_identity = False
