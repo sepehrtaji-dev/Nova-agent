@@ -39,11 +39,27 @@ class FakeGitHub:
     def get_commit(self, repo, commit_sha):
         return {"author": {"login": "noviqx[bot]"}}
 
+    def get_me(self):
+        return {
+            "identity_type": "github_app_installation",
+            "app": {"slug": "noviqx", "bot_login": "noviqx[bot]"},
+            "installation": {
+                "account": {"login": "sepehrtaji-dev", "type": "User"},
+                "permissions": {"contents": "write"},
+            },
+        }
+
 
 class TestNoviqXRegistryTools(unittest.TestCase):
     def setUp(self):
         self.github = FakeGitHub()
         self.adapter = NoviqXGitHubTools(github=self.github)
+
+    def test_get_me_returns_the_connected_installation_account(self):
+        result = json.loads(self.adapter.get_me("{}"))
+        self.assertEqual(result["identity_type"], "github_app_installation")
+        self.assertEqual(result["installation"]["account"]["login"], "sepehrtaji-dev")
+        self.assertEqual(result["app"]["bot_login"], "noviqx[bot]")
 
     def test_get_file_returns_remote_content_and_sha(self):
         result = json.loads(self.adapter.get_file({
@@ -139,8 +155,10 @@ class TestNoviqXRegistryTools(unittest.TestCase):
 
     def test_noviqx_tools_are_loaded_from_the_live_manifest(self):
         registry = load_tools()
+        self.assertTrue(registry.exists("get_me"))
         self.assertTrue(registry.exists("noviqx_github_get_file"))
         self.assertTrue(registry.exists("noviqx_github_update_file"))
+        self.assertEqual(registry.get_capability("get_me"), "git")
         self.assertEqual(
             registry.get_capability("noviqx_github_update_file"),
             "git",
