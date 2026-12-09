@@ -597,7 +597,7 @@ class ProviderSelectionTests(unittest.TestCase):
         self.assertEqual(result["thinking"], "native thought")
         self.assertTrue(callable(backend.received["on_thought_delta"]))
 
-    def test_think_toggle_forces_native_ollama_thinking_when_metadata_is_missing(self):
+    def test_think_toggle_fails_closed_when_model_metadata_is_missing(self):
         from model.effort import EffortAwareBrain
 
         class Backend:
@@ -617,7 +617,8 @@ class ProviderSelectionTests(unittest.TestCase):
         wrapper.set_thinking_enabled(True)
         result = wrapper.generate_stream("hello", lambda _token: None)
         self.assertEqual(result, "answer")
-        self.assertIs(backend.received["think"], True)
+        self.assertFalse(wrapper.thinking_enabled)
+        self.assertNotIn("think", backend.received)
 
     def test_ollama_effort_uses_only_model_advertised_thinking_levels(self):
         with mock.patch("model.ollama.ollama.show", return_value={
