@@ -46,7 +46,7 @@ def _schema_summary(metadata):
     return ", ".join(parts)
 
 
-def tool_entries(core):
+def tool_entries(core, allowed_tools=None):
     """Live tool records for the current core instance, sorted by name."""
     registry = getattr(getattr(core, "tools", None), "tools", None)
     if not isinstance(registry, dict):
@@ -55,8 +55,11 @@ def tool_entries(core):
     access = getattr(core, "access", None)
     access = access if isinstance(access, dict) else {}
 
+    allowed_set = set(allowed_tools) if allowed_tools is not None else None
     entries = []
     for name, raw in sorted(registry.items(), key=lambda item: str(item[0])):
+        if allowed_set is not None and name not in allowed_set:
+            continue
         metadata = raw if isinstance(raw, dict) else {}
         capability = _field(metadata, "capability")
         # A tool is usable only when its capability is switched on. A tool with
@@ -85,11 +88,11 @@ def _returns_summary(metadata):
     return first if first.lower().startswith(("input", "returns", "output")) else ""
 
 
-def render_tools(core, include_disabled=True):
+def render_tools(core, include_disabled=True, allowed_tools=None):
     """Registry-derived tool listing for prompts. Never hardcodes tool names."""
-    entries = tool_entries(core)
+    entries = tool_entries(core, allowed_tools=allowed_tools)
     if not entries:
-        return "No tools are registered in this instance."
+        return "No tools are available for this request."
 
     enabled = [entry for entry in entries if entry["enabled"]]
     disabled = [entry for entry in entries if not entry["enabled"]]
@@ -121,11 +124,11 @@ def render_tools(core, include_disabled=True):
     return "\n".join(lines)
 
 
-def render_memory(core):
+def render_memory(core, allowed_tools=None):
     """Compact tool facts the model should carry into every turn."""
-    entries = tool_entries(core)
+    entries = tool_entries(core, allowed_tools=allowed_tools)
     if not entries:
-        return "No tools are registered."
+        return "No tools are available for this request."
 
     enabled_names = [entry["name"] for entry in entries if entry["enabled"]]
     disabled_names = [entry["name"] for entry in entries if not entry["enabled"]]
@@ -191,14 +194,81 @@ def render_platform():
     )
 
 
-def render_for_prompt(core):
+def render_for_prompt(core, allowed_tools=None):
     """Full tool awareness block for prompts: listing plus memory statement."""
     return (
-        render_tools(core)
+        render_tools(core, allowed_tools=allowed_tools)
         + "\n\n"
-        + render_memory(core)
+        + render_memory(core, allowed_tools=allowed_tools)
         + "\n\n"
         + render_workspace(core)
         + "\n\n"
         + render_platform()
     )
+
+
+def select_tools_for_request(core, message, allowed_tools):
+    """Keep the full registry installed while sending only relevant GitHub tools to the model.
+
+    Large tool catalogues can consume a small model's entire context window.
+    This request-scoped view preserves every registered capability but avoids
+    exposing dozens of unrelated GitHub schemas on ordinary conversation turns.
+    """
+    allowed = set(allowed_tools or ())
+    github_names = {
+        name for name in allowed
+        if name == "get_me" or name.startswith("noviqx_github_")
+    }
+    text = " ".join(str(message or "").casefold().split())
+    github_request = bool(re.search(
+        r"\b(?:github|noviqx|repository|repositories|repo|pull request|pull requests|pr|issue|issues)\b",
+        text,
+    ))
+    if not github_request:
+        return allowed - github_names
+
+    selected = allowed - github_names
+    base = {
+        "get_repository", "search_code", "list_branches", "get_branch",
+        "list_commits", "list_tags", "compare_commits", "get_tree",
+        "get_file", "update_file", "create_file", "delete_file", "create_branch",
+    }
+    selected |= {f"noviqx_github_{name}" for name in base} & github_names
+
+    if re.search(r"\b(?:account|connected|installation|identity|who am i|permissions)\b", text):
+        selected.add("get_me")
+    if re.search(r"\b(?:issue|issues|ticket|label|labels|milestone|assignee|comment)\b", text):
+        group = {
+            "list_issues", "get_issue", "create_issue", "update_issue",
+            "list_issue_comments", "create_issue_comment", "add_issue_labels",
+            "add_issue_assignees", "list_labels", "list_milestones", "create_milestone",
+        }
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+    if re.search(r"\b(?:pull request|pull requests|\bpr\b|review|diff|merge)\b", text):
+        group = {
+            "get_pull_request", "create_pull_request", "list_pull_requests",
+            "list_pull_request_files", "list_pull_request_commits",
+            "list_pull_request_reviews", "list_pull_request_review_comments",
+            "submit_pull_request_review", "create_pull_request_review_comment",
+            "update_pull_request", "merge_pull_request",
+        }
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+    if re.search(r"\b(?:actions|workflow|workflows|ci|pipeline|build|job|jobs|rerun|dispatch)\b", text):
+        group = {
+            "list_workflow_runs", "list_workflows", "get_workflow",
+            "get_workflow_run", "list_workflow_jobs", "rerun_workflow",
+            "cancel_workflow_run", "dispatch_workflow",
+        }
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+    if re.search(r"\b(?:release|releases|publish|version tag)\b", text):
+        group = {"list_releases", "get_latest_release", "create_release"}
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+    if re.search(r"\b(?:security|vulnerabilit|dependabot|secret scanning|code scanning)\b", text):
+        group = {
+            "list_dependabot_alerts", "list_code_scanning_alerts",
+            "list_secret_scanning_alerts",
+        }
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+    if re.search(r"\b(?:collaborator|collaborators|team members|access permissions)\b", text):
+        selected.add("noviqx_github_list_repository_collaborators")
+    return selected
