@@ -4,6 +4,9 @@ All notable changes to Nova are documented in this file.
 
 ## Unreleased
 
+### Changed
+- **Desktop visual system**: replaced the saturated, inconsistent desktop treatment with a shared graphite palette, restrained violet focus states, compact Qt style metrics, quieter message surfaces, and consistent spacing. The theme is installed by the live `App.py` window; the standalone Figma shell is not the runtime UI.
+
 ### Added
 - **Task checklist the model controls**: new `update_plan` tool (`tools/task_plan.py`). The model creates its task list up front and ticks items off as it works; the Task Plan panel now shows a checkbox per task (☐ pending, ◉ in progress, ☑ done, ☒ failed) and up to 10 steps before collapsing.
 
