@@ -92,7 +92,7 @@ def render_tools(core, include_disabled=True, allowed_tools=None):
     """Registry-derived tool listing for prompts. Never hardcodes tool names."""
     entries = tool_entries(core, allowed_tools=allowed_tools)
     if not entries:
-        return "No tools are available for this request."
+        return "No tools are registered or available for this request."
 
     enabled = [entry for entry in entries if entry["enabled"]]
     disabled = [entry for entry in entries if not entry["enabled"]]
