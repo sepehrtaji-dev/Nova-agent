@@ -3023,6 +3023,9 @@ class NovaWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    # Install the proxy before any top-level window is created so Qt can
+    # polish all controls using the active platform style from first paint.
+    apply_application_theme(app)
     app.setFont(QFont(UI_FONT_FAMILY, 10))
     window = NovaWindow()
     window.show()
