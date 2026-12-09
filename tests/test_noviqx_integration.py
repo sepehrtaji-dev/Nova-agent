@@ -68,6 +68,41 @@ class TestNoviqXAuth(unittest.TestCase):
         with self.assertRaises(NoviqXConfigurationError):
             auth.create_app_jwt()
 
+    def test_settings_saved_after_client_creation_are_loaded_without_restart(self):
+        expiry = datetime.fromtimestamp(
+            self.now + 3600, tz=timezone.utc
+        ).isoformat().replace("+00:00", "Z")
+        calls = []
+
+        def opener(request, timeout):
+            calls.append(request)
+            return _Response({"token": "wizard-configured-token", "expires_at": expiry})
+
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "integrations.noviqx.settings.load_settings", return_value={},
+        ):
+            auth = GitHubAppAuth(opener=opener, clock=lambda: self.now)
+        self.assertIsNone(auth.private_key_path)
+
+        stored = {
+            "app_id": "5667949",
+            "installation_id": "179860235",
+            "private_key_path": str(self.key_path),
+        }
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "integrations.noviqx.settings.load_settings", return_value=stored,
+        ):
+            token = auth.get_installation_token()
+
+        self.assertEqual(token, "wizard-configured-token")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].full_url.endswith("/app/installations/179860235/access_tokens"))
+        claims = jwt.decode(
+            calls[0].headers["Authorization"].removeprefix("Bearer "),
+            options={"verify_signature": False},
+        )
+        self.assertEqual(claims["iss"], "5667949")
+
     def test_installation_token_is_cached_until_near_expiry(self):
         expiry = datetime.fromtimestamp(
             self.now + 3600, tz=timezone.utc
