@@ -2112,9 +2112,9 @@ class NovaWindow(QMainWindow):
         button.setFixedSize(20, 20)
         button.setFocusPolicy(Qt.NoFocus)
         button.setStyleSheet(
-            "QToolButton { color: {TEXT_MUTED}; background: transparent; border: none; "
-            "border-radius: 6px; font-size: 16px; font-weight: 500; padding: 0px; }"
-            "QToolButton:hover { color: {TEXT}; background: {BG_HOVER}; }"
+            f"QToolButton {{ color: {TEXT_MUTED}; background: transparent; border: none; "
+            f"border-radius: 6px; font-size: 16px; font-weight: 500; padding: 0px; }}"
+            f"QToolButton:hover {{ color: {TEXT}; background: {BG_HOVER}; }}"
         )
         container_layout.addWidget(button)
         button.clicked.connect(
