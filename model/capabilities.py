@@ -44,6 +44,7 @@ def _result(*, supports_thinking=False, effort_levels=(), source="unknown",
 
 def ollama_model_capabilities(info):
     """Parse Ollama /api/show thinking.values and capabilities metadata."""
+    probe_error = _field(info, "probe_error", None)
     metadata = _field(info, "thinking", {}) or {}
     values = _field(metadata, "values", None)
     if isinstance(values, (list, tuple)):
@@ -59,7 +60,7 @@ def ollama_model_capabilities(info):
         supports = bool(levels or advertised_true)
         can_disable = any(value is False for value in values)
         default = _field(metadata, "default", None)
-        return _result(
+        result = _result(
             supports_thinking=supports,
             effort_levels=levels,
             source="ollama:/api/show",
@@ -67,15 +68,21 @@ def ollama_model_capabilities(info):
             summary_channel=supports,
             default_effort=default,
         )
+        if probe_error:
+            result["probe_error"] = str(probe_error)
+        return result
 
     capabilities = _field(info, "capabilities", []) or []
     supports = any(str(value).strip().casefold() == "thinking" for value in capabilities)
-    return _result(
+    result = _result(
         supports_thinking=supports,
         source="ollama:/api/show",
         can_disable_thinking=False,
         summary_channel=supports,
     )
+    if probe_error:
+        result["probe_error"] = str(probe_error)
+    return result
 
 
 def anthropic_model_capabilities(model):
