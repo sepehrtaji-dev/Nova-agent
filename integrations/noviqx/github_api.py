@@ -140,8 +140,18 @@ class NoviqXGitHub:
     def list_issues(self, repo, state="open", limit=10):
         if state not in {"open", "closed", "all"}:
             raise ValueError("state must be open, closed, or all.")
-        return self.request("GET", f"/repos/{self._repo(repo)}/issues",
-                            query={"state": state, "per_page": max(1, min(int(limit), 50))})
+        items = self.request(
+            "GET", f"/repos/{self._repo(repo)}/issues",
+            query={"state": state, "per_page": max(1, min(int(limit), 50))},
+        )
+        # GitHub's Issues API intentionally includes pull requests. Keep this
+        # method's contract issue-only so callers do not double-count PRs.
+        if not isinstance(items, list):
+            raise GitHubAPIError("GitHub returned an invalid issues collection.")
+        return [
+            item for item in items
+            if isinstance(item, dict) and "pull_request" not in item
+        ]
 
     def get_pull_request(self, repo, number):
         if int(number) < 1:
