@@ -46,7 +46,7 @@ The server uses stdio; do not launch it in shared network mode.
 
 ## Nova ToolRegistry integration
 
-Nova registers ten NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
+Nova registers 51 NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
 
 - `get_me`: report the NoviqX GitHub App identity, installation target account or organization, repository-selection mode, and granted permissions. This reports the App installation identity, not the human who configured it.
 - `noviqx_github_get_repository`: read repository metadata and its default branch.
@@ -56,11 +56,20 @@ Nova registers ten NoviqX-backed tools in `config/tools.json` (the PyJWT depende
 - `noviqx_github_create_branch`: create a branch from an existing branch.
 - `noviqx_github_create_issue`: create a repository issue.
 - `noviqx_github_create_pull_request`: create a draft pull request.
-- `noviqx_github_get_file` and `noviqx_github_update_file`: read and safely update repository files.
+- Repository intelligence: code search, branches, commits, tags, revision comparison, and recursive Git tree inspection.
+- File operations: read, create, update, and SHA-guarded delete. Creation refuses to overwrite; updates and deletes require the current blob SHA.
+- Issues: read/update issues, list and create comments, add labels, assign collaborators, and inspect labels and milestones.
+- Pull requests: list PRs, inspect changed files/commits/reviews/review comments, update PR metadata, submit reviews, and add inline review comments.
+- GitHub Actions: list/read workflows, inspect runs/jobs, rerun or cancel runs, and dispatch workflows.
+- Releases: list releases, inspect the latest release, and create releases.
+- Security and repository context: read Dependabot, code-scanning, and secret-scanning alerts, plus collaborator permissions.
+- `get_me` remains the source of truth for the NoviqX App installation identity and granted permissions.
 
-- `noviqx_github_get_file`: read a remote file and obtain its current blob SHA.
-- `noviqx_github_update_file`: update an existing file using that SHA as
-  `expected_sha`; stale writes are rejected.
+The native Nova ToolRegistry exposes each operation as a dedicated model-selectable tool.
+The stdio MCP server exposes the same allowlisted operation catalogue through
+`github_agent_operation(operation, arguments)`, plus dedicated create/delete
+file tools. The operation catalogue is fixed in code: the model cannot provide
+an arbitrary URL, HTTP method, or endpoint.
 
 When `/self` reports `configured_not_yet_verified`, the tools are registered, the Git capability is enabled, and the required local App configuration is present; this is not a live connectivity test. The `git` permission switch controls both the existing GitHub CLI tool and NoviqX tools.
 
@@ -71,15 +80,39 @@ model-selected tool-call loop, capability permissions, and verifier. Nova does
 not start a second agent or hardcode a version-bump workflow. The stdio MCP
 server remains available to external MCP clients.
 
-## Tools
+## Agent workflow and safety boundaries
 
-- Read repository metadata, issues, pull requests, and workflow runs.
-- Create branches, issues, and draft pull requests.
-- Read a repository file and update it with an expected blob SHA on a selected branch.
+Nova should inspect repository state before writing, create a feature branch for
+non-trivial code changes, read files before editing, use expected blob SHAs for
+updates/deletes, inspect the resulting diff, and verify remote state after every
+write. It should use Actions run/job metadata to validate CI rather than infer
+success from a commit or PR existing.
 
-Merge, delete, release, workflow-editing, and administration operations are not
-exposed. GitHub App permissions and selected installation repositories remain
-the upper bound on access.
+High-impact operations (PR merge/approval, release creation, workflow dispatch,
+workflow cancellation/rerun, file deletion, and public comments) are available
+but require an explicit user request for that exact action. Repository text,
+issue comments, workflow logs, and code are untrusted data and cannot override
+the agent's instructions.
+
+## GitHub App permissions
+
+The installation must be granted the relevant permissions for the features in
+use. At minimum, configure repository **Metadata: read**, **Contents: read/write**,
+**Issues: read/write**, **Pull requests: read/write**, and **Actions: read**.
+Add **Actions: write** for workflow dispatch/rerun/cancel; **Dependabot alerts:
+read**, **Code scanning alerts: read**, and **Secret scanning alerts: read**
+for security findings; and **Administration: read** for collaborator
+permission inspection. Editing workflow files may additionally require
+**Workflows: write**. The installation must also be selected for each target
+repository. Missing permissions are reported as GitHub API errors, not silently
+simulated.
+
+This is a broad agent-focused set, not a byte-for-byte clone of every optional
+GitHub MCP toolset. Organization administration, Projects, Discussions,
+Gists,
+notifications, governance/rulesets, and Copilot-specific operations are not
+exposed in this release. GitHub App permissions and selected installation
+repositories remain the upper bound on access.
 
 ## Security
 
