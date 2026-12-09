@@ -190,9 +190,14 @@ class NovaCore:
             resolver = getattr(self.brain, "think_value_for_effort", None)
             if callable(resolver):
                 try:
-                    native_think_value = resolver(
-                        getattr(self.brain, "effort", os.getenv("NOVA_EFFORT", "medium"))
-                    )
+                    selected_effort = getattr(self.brain, "effort", os.getenv("NOVA_EFFORT", "medium"))
+                    if selected_effort == "off":
+                        from model.capabilities import supported_effort_levels
+                        capabilities_getter = getattr(self.brain, "get_model_capabilities", None)
+                        capabilities = capabilities_getter() if callable(capabilities_getter) else {}
+                        if not supported_effort_levels(capabilities):
+                            selected_effort = "medium"  # binary thinking models still accept think=True
+                    native_think_value = resolver(selected_effort)
                 except Exception:
                     native_think_value = None
 
