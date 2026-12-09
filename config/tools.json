@@ -388,6 +388,238 @@
       }
     },
     {
+      "name": "noviqx_github_get_repository",
+      "description": "Read repository metadata, visibility, default branch, permissions, and repository URLs through the NoviqX GitHub App.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_repository",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_issues",
+      "description": "List actual GitHub issues in a repository. Pull requests are filtered out. State may be open, closed, or all.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_issues",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "description": "Issue state filter. Defaults to open."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum number of issues; defaults to 10."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_get_pull_request",
+      "description": "Read a pull request by number, including head/base branches, status, review metadata, and URLs.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_pull_request",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Pull request number."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_list_workflow_runs",
+      "description": "Read recent GitHub Actions workflow runs for a repository. This is read-only and does not edit workflows or start runs.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "list_workflow_runs",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum number of runs; defaults to 10."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_branch",
+      "description": "Create a branch from an existing repository branch using the NoviqX GitHub App. Confirm the target repository and branch names before calling.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_branch",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "branch"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "description": "New branch name."
+          },
+          "from_branch": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Existing source branch; defaults to main."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_issue",
+      "description": "Create a GitHub issue in a repository using the NoviqX GitHub App. The issue title is required; body is optional.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_issue",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "title"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Issue title."
+          },
+          "body": {
+            "type": "string",
+            "description": "Issue description in Markdown."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "noviqx_github_create_pull_request",
+      "description": "Create a draft pull request from a head branch into a base branch using the NoviqX GitHub App.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "create_pull_request",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "title",
+          "head"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Repository as owner/name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Pull request title."
+          },
+          "head": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Head branch, or owner:branch for a fork."
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Base branch; defaults to main."
+          },
+          "body": {
+            "type": "string",
+            "description": "Pull request description in Markdown."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "noviqx_github_get_file",
       "description": "Read a UTF-8 file from a GitHub repository through the NoviqX GitHub App installation. Use this before editing a remote file; it returns the current content and blob SHA.",
       "module": "integrations.noviqx.registry_tools",
