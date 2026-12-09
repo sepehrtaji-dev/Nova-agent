@@ -24,7 +24,7 @@ NOVIQX_AGENT_OPERATIONS = {
     "list_issue_comments": {"method":"GET","path":"/repos/{repo}/issues/{number}/comments","required":["repo","number"],"optional":["limit","page"],"path_fields":["repo","number"],"query_fields":{"limit":"per_page","page":"page"}},
     "create_issue_comment": {"method":"POST","path":"/repos/{repo}/issues/{number}/comments","required":["repo","number","body"],"path_fields":["repo","number"],"payload_fields":["body"]},
     "add_issue_labels": {"method":"POST","path":"/repos/{repo}/issues/{number}/labels","required":["repo","number","labels"],"path_fields":["repo","number"],"payload_fields":["labels"]},
-    "set_issue_assignees": {"method":"POST","path":"/repos/{repo}/issues/{number}/assignees","required":["repo","number","assignees"],"path_fields":["repo","number"],"payload_fields":["assignees"]},
+    "add_issue_assignees": {"method":"POST","path":"/repos/{repo}/issues/{number}/assignees","required":["repo","number","assignees"],"path_fields":["repo","number"],"payload_fields":["assignees"]},
     "list_labels": {"method":"GET","path":"/repos/{repo}/labels","required":["repo"],"optional":["limit","page"],"path_fields":["repo"],"query_fields":{"limit":"per_page","page":"page"}},
     "list_milestones": {"method":"GET","path":"/repos/{repo}/milestones","required":["repo"],"optional":["state","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","limit":"per_page","page":"page"}},
     "create_milestone": {"method":"POST","path":"/repos/{repo}/milestones","required":["repo","title"],"optional":["description","due_on","state"],"path_fields":["repo"],"payload_fields":["title","description","due_on","state"]},
