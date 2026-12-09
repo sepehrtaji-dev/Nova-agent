@@ -229,8 +229,8 @@ def select_tools_for_request(core, message, allowed_tools):
 
     selected = allowed - github_names
     base = {
-        "get_repository", "search_code", "list_branches", "get_branch",
-        "list_commits", "list_tags", "compare_commits", "get_tree",
+        "get_repository", "search_repositories", "search_code", "list_branches", "get_branch",
+        "list_commits", "get_commit", "list_tags", "compare_commits", "get_tree",
         "get_file", "update_file", "create_file", "create_branch",
     }
     selected |= {f"noviqx_github_{name}" for name in base} & github_names
@@ -275,7 +275,8 @@ def select_tools_for_request(core, message, allowed_tools):
     if re.search(r"\b(?:actions|workflow|workflows|ci|pipeline|build|job|jobs|rerun|dispatch|cancel)\b", text):
         read_group = {
             "list_workflow_runs", "list_workflows", "get_workflow",
-            "get_workflow_run", "list_workflow_jobs",
+            "get_workflow_run", "list_workflow_jobs", "list_workflow_run_artifacts",
+            "list_check_runs_for_ref", "list_commit_statuses", "get_commit_combined_status",
         }
         selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
         if re.search(r"\brerun\b", text):
