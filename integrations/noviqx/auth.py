@@ -127,6 +127,7 @@ class GitHubAppAuth:
     def get_installation_token(self, *, force_refresh=False):
         """Return a cached installation token, refreshing it before expiration."""
         with self._lock:
+            self._refresh_config()
             now = self._clock()
             if (not force_refresh and self._token
                     and now < self._token_expires_at - self.TOKEN_SKEW_SECONDS):
