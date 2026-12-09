@@ -43,7 +43,7 @@ TOOL_ACTIVITIES = {
 # Keep the manifest coverage map complete for diagnostics and UI tests. The
 # request-specific labels below still provide more precise live descriptions.
 for _operation in (
-    "search_code", "list_branches", "get_branch", "list_commits", "list_tags",
+    "search_repositories", "search_code", "list_branches", "get_branch", "list_commits", "get_commit", "list_tags",
     "compare_commits", "get_tree", "get_issue", "update_issue",
     "list_issue_comments", "create_issue_comment", "add_issue_labels",
     "add_issue_assignees", "list_labels", "list_milestones", "create_milestone",
@@ -52,7 +52,7 @@ for _operation in (
     "submit_pull_request_review", "create_pull_request_review_comment",
     "update_pull_request", "merge_pull_request", "list_workflows", "get_workflow",
     "get_workflow_run", "list_workflow_jobs", "rerun_workflow",
-    "cancel_workflow_run", "dispatch_workflow", "list_releases",
+    "cancel_workflow_run", "dispatch_workflow", "list_check_runs_for_ref", "list_commit_statuses",\n    "get_commit_combined_status", "list_workflow_run_artifacts", "list_releases",
     "get_latest_release", "create_release", "list_dependabot_alerts",
     "list_code_scanning_alerts", "list_secret_scanning_alerts",
     "list_repository_collaborators", "create_file", "delete_file",
@@ -118,10 +118,10 @@ def activity_for(name, arguments=None):
     if lowered.startswith("noviqx_github_"):
         action = lowered.removeprefix("noviqx_github_")
         labels = {
-            "search_code": "Searching GitHub code",
+            "search_repositories": "Searching GitHub repositories",\n            "search_code": "Searching GitHub code",
             "list_branches": "Listing GitHub branches",
             "get_branch": "Reading GitHub branch",
-            "list_commits": "Inspecting commit history",
+            "list_commits": "Inspecting commit history",\n            "get_commit": "Reading Git commit",
             "list_tags": "Listing Git tags",
             "compare_commits": "Comparing Git revisions",
             "get_tree": "Inspecting repository tree",
@@ -146,7 +146,7 @@ def activity_for(name, arguments=None):
             "list_workflows": "Listing GitHub workflows",
             "get_workflow": "Reading workflow configuration",
             "get_workflow_run": "Inspecting workflow run",
-            "list_workflow_jobs": "Inspecting CI jobs",
+            "list_workflow_jobs": "Inspecting CI jobs",\n            "list_check_runs_for_ref": "Checking commit checks",\n            "list_commit_statuses": "Reading commit statuses",\n            "get_commit_combined_status": "Checking commit status",\n            "list_workflow_run_artifacts": "Listing CI artifacts",
             "rerun_workflow": "Rerunning GitHub Actions",
             "cancel_workflow_run": "Cancelling workflow run",
             "dispatch_workflow": "Dispatching GitHub workflow",
