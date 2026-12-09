@@ -2373,6 +2373,7 @@ class NovaWindow(QMainWindow):
         self._refresh_attachment_preview()
         self._refresh_chat_history()
         self._render_current_chat()
+        self._probe_model_capabilities()
 
     def _close_agent_tab(self, index):
         if len(self._agent_sessions) <= 1 or not (0 <= index < len(self._agent_sessions)):
