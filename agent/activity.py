@@ -8,6 +8,11 @@ the phrase, the TUI does the same for its activity trace.
 """
 from __future__ import annotations
 
+import json
+import re
+import uuid
+from urllib.parse import urlsplit
+
 # Exact matches for every tool in the registry manifest (config/tools.json).
 TOOL_ACTIVITIES = {
     "web_search": "Searching the web",
@@ -22,6 +27,7 @@ TOOL_ACTIVITIES = {
     "github": "Asking GitHub",
     "noviqx_github_get_file": "Reading from GitHub",
     "noviqx_github_update_file": "Updating GitHub file",
+    "get_me": "get_me",
     "desktop": "Controlling the desktop",
     "spawn_subagent": "Delegating to a subagent",
     "update_plan": "Updating the task list",
@@ -38,6 +44,7 @@ PREFIX_ACTIVITIES = (
 )
 
 ACTIVITY_PREFIX = "ACTIVITY:"
+ACTIVITY_EVENT_PREFIX = "AGENT_ACTIVITY:"
 
 # Shared phase labels: every loop waits on the model (thinking) before the
 # final answer streams out (writing). Tool calls publish their own phrases.
@@ -46,20 +53,97 @@ WRITING_ACTIVITY = ACTIVITY_PREFIX + "Writing"
 
 
 def format_activity(name):
-    """Return the ``ACTIVITY:<phrase>`` wire event for a tool call."""
+    """Return the legacy ``ACTIVITY:<phrase>`` status event."""
     return ACTIVITY_PREFIX + activity_for(name)
 
 
-def activity_for(name):
-    """Return a short human phrase describing what running ``name`` does."""
+def activity_for(name, arguments=None):
+    """Return a concise, user-facing label for a real tool invocation."""
     if not isinstance(name, str) or not name.strip():
         return "Working"
     name = name.strip()
+    args = arguments if isinstance(arguments, dict) else {}
+    lowered = name.casefold()
+
+    if lowered == "web_search":
+        query = str(args.get("query") or "")
+        for site, label in (
+            ("curseforge", "CurseForge"),
+            ("modrinth", "Modrinth"),
+            ("github", "GitHub"),
+            ("planetminecraft", "Planet Minecraft"),
+        ):
+            if site in query.casefold():
+                return f"Searching {label}"
+        return "Searching the web"
+    if lowered == "web_fetch":
+        url = str(args.get("url") or "")
+        try:
+            host = (urlsplit(url).hostname or "").removeprefix("www.")
+        except ValueError:
+            host = ""
+        return f"Reading {host}" if host else "Reading a webpage"
+    if lowered == "write_file":
+        return "Writing file"
+    if lowered == "get_me":
+        return "get_me"
+
     exact = TOOL_ACTIVITIES.get(name)
     if exact:
         return exact
-    lowered = name.lower()
     for prefix, phrase in PREFIX_ACTIVITIES:
         if lowered.startswith(prefix):
             return phrase
     return f"Using {name}"
+
+
+def activity_detail(name, arguments=None):
+    """Expose only safe, short context; never forward arbitrary tool arguments."""
+    args = arguments if isinstance(arguments, dict) else {}
+    lowered = str(name or "").casefold()
+    if lowered == "web_search":
+        query = " ".join(str(args.get("query") or "").split())
+        return query[:100]
+    if lowered == "web_fetch":
+        try:
+            parsed = urlsplit(str(args.get("url") or ""))
+            return (parsed.hostname or "")[:100]
+        except ValueError:
+            return ""
+    if lowered in {"read_file", "write_file", "edit_file", "noviqx_github_get_file",
+                   "noviqx_github_update_file"}:
+        path = str(args.get("path") or "")
+        repo = str(args.get("repo") or "")
+        detail = f"{repo}/{path}" if repo else path
+        return detail[:120]
+    if lowered == "get_me":
+        return "GitHub App installation identity"
+    return ""
+
+
+def format_activity_event(name, state, call_id, arguments=None, verification=None):
+    """Serialize a tool lifecycle event without exposing raw arguments or secrets."""
+    payload = {
+        "kind": "tool",
+        "id": str(call_id or uuid.uuid4().hex),
+        "tool": str(name or "tool"),
+        "label": activity_for(name, arguments),
+        "state": str(state or "running"),
+    }
+    detail = activity_detail(name, arguments)
+    if detail:
+        payload["detail"] = detail
+    if verification:
+        payload["verification"] = str(verification)[:40]
+    return ACTIVITY_EVENT_PREFIX + json.dumps(payload, ensure_ascii=False)
+
+
+def format_phase_event(label, event_id=None):
+    """Serialize an observable agent phase, not private model deliberation."""
+    payload = {
+        "kind": "phase",
+        "id": str(event_id or ("phase-" + uuid.uuid4().hex)),
+        "label": str(label or "Working")[:80],
+        "state": "running",
+    }
+    return ACTIVITY_EVENT_PREFIX + json.dumps(payload, ensure_ascii=False)
