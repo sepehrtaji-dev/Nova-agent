@@ -21,6 +21,9 @@ class NativeThinkingBrain:
 class InterleavedReasoningBrain:
     """A reasoning model that emits thinking tokens interleaved with content."""
 
+    def supports_thinking(self):
+        return True
+
     def __init__(self):
         self.calls = []
 
@@ -36,11 +39,10 @@ class InterleavedReasoningBrain:
 
 
 class ThinkingOnlyBrain:
-    """A reasoning model that answers entirely in its thinking channel.
+    """A reasoning model that answers entirely in its thinking channel."""
 
-    The content stream is empty; the reasoning arrives via on_thought_delta.
-    This is the gemma4 case the user reported: the panel must still fill.
-    """
+    def supports_thinking(self):
+        return True
 
     def __init__(self):
         self.calls = []
@@ -96,13 +98,7 @@ class NativeReasoningBrain:
 
 
 class UnadvertisedReasoningBrain:
-    """A brain that exposes think_value_for_effort but returns None.
-
-    This models a model that CAN reason but does not advertise thinking via
-    /api/show (so think_value_for_effort resolves to None). With Think on, the
-    core must STILL force think=True so the model actually produces thinking —
-    otherwise the panel stays empty (the gemma4 bug).
-    """
+    """A model that lacks provider capability metadata must remain disabled."""
 
     def __init__(self):
         self.calls = []
@@ -138,16 +134,15 @@ class CoreNativeThinkingToggleTests(unittest.TestCase):
             "MODEL_ANSWER_DELTA:answer",
         ])
 
-    def test_enabled_routes_on_thought_delta_but_skips_panel_without_thinking(self):
-        # Think is on and on_thought_delta is routed to the brain, but this brain
-        # never calls it. No thinking panel appears; the answer streams at once.
-        # There is no separate pre-answer generation, so no second API call and
-        # no transition freeze.
+    def test_enabled_request_is_ignored_when_model_does_not_advertise_thinking(self):
+        # A checked UI state must not force a thinking parameter or callback onto
+        # a model whose capability is unknown.
         core, events = self.make_core(NativeThinkingBrain(), True)
         answer = core._generate_with_native_thinking("hello", "Nova")
         self.assertEqual(answer, "final answer")
         self.assertEqual(core.brain.calls, ["hello"])
-        self.assertIn("on_thought_delta", core.brain.kwargs_received)
+        self.assertNotIn("on_thought_delta", core.brain.kwargs_received)
+        self.assertFalse(core.thinking_enabled)
         self.assertEqual(events, [
             "MODEL_ANSWER_DELTA:final ",
             "MODEL_ANSWER_DELTA:answer",
@@ -221,22 +216,14 @@ class NativeThinkingStreamTests(unittest.TestCase):
             "MODEL_THOUGHT_END",
         ])
 
-    def test_unadvertised_reasoning_model_still_forces_think_true(self):
-        # think_value_for_effort returns None (model doesn't advertise thinking),
-        # but Think is ON. The core must force think=True so the model actually
-        # reasons and the panel fills — this is the gemma4 empty-panel fix.
+    def test_unadvertised_reasoning_model_does_not_receive_a_forced_think_flag(self):
         core, events = self.make_core(UnadvertisedReasoningBrain())
         answer = core._generate_with_native_thinking("hello", "Nova")
         self.assertEqual(answer, "answer")
         self.assertEqual(len(core.brain.calls), 1)
-        self.assertIs(core.brain.calls[0]["think"], True)
-        self.assertTrue(core.brain.calls[0]["has_thought_cb"])
-        self.assertEqual(events, [
-            "MODEL_THOUGHT_START",
-            "MODEL_THOUGHT_DELTA:Reasoning without advertisement.",
-            "MODEL_ANSWER_DELTA:answer",
-            "MODEL_THOUGHT_END",
-        ])
+        self.assertIsNone(core.brain.calls[0]["think"])
+        self.assertFalse(core.brain.calls[0]["has_thought_cb"])
+        self.assertEqual(events, ["MODEL_ANSWER_DELTA:answer"])
 
 
 if __name__ == "__main__":
