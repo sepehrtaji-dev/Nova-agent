@@ -70,38 +70,48 @@ def ollama_model_capabilities(info):
 
 
 def anthropic_model_capabilities(model):
-    """Known Anthropic Messages API thinking/effort support by model family.
+    """Known Anthropic Messages API thinking/effort support by model ID.
 
-    Anthropic does not expose an effort-enum capability field in its Models
-    listing, so this intentionally recognizes only documented model families.
+    The Anthropic Models listing does not publish per-model effort enums. This
+    table mirrors the current official thinking/effort model matrix; unknown
+    aliases and legacy manual-thinking models stay disabled.
     """
     name = str(model or "").strip().casefold().split("/")[-1]
     if not name.startswith("claude-"):
         return _result(source="anthropic:model-id")
 
-    latest = re.search(r"claude-(?:opus|sonnet|haiku)-5-5(?:-|$)", name)
-    if latest:
-        is_opus = name.startswith("claude-opus-")
-        return _result(
-            supports_thinking=True,
-            effort_levels=("low", "medium", "high", "xhigh", "max"),
-            source="anthropic:documented-model-family",
-            can_disable_thinking=not is_opus,
-            summary_channel=True,
-        )
+    always_on_prefixes = (
+        "claude-fable-5-2", "claude-mythos-5-2",
+        "claude-fable-5-1", "claude-mythos-5-1",
+        "claude-fable-5", "claude-mythos-5",
+        "claude-opus-5-5",
+    )
+    always_on = any(name == prefix or name.startswith(prefix + "-")
+                    for prefix in always_on_prefixes)
 
-    adaptive = re.search(r"claude-(?:opus|sonnet)-(?:4-6|4-7|4-8)(?:-|$)", name)
-    if adaptive:
-        return _result(
-            supports_thinking=True,
-            effort_levels=("low", "medium", "high"),
-            source="anthropic:documented-model-family",
-            can_disable_thinking=True,
-            summary_channel=True,
-        )
+    five_level = (
+        "claude-fable-5-2", "claude-mythos-5-2",
+        "claude-fable-5-1", "claude-mythos-5-1",
+        "claude-fable-5", "claude-mythos-5",
+        "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+        "claude-opus-5", "claude-sonnet-5",
+        "claude-opus-4-8", "claude-opus-4-7",
+    )
+    if any(name == prefix or name.startswith(prefix + "-") for prefix in five_level):
+        levels = EFFORT_ORDER
+    elif name.startswith(("claude-opus-4-6", "claude-sonnet-4-6")):
+        # max is documented for 4.6; xhigh is not.
+        levels = ("low", "medium", "high", "max")
+    else:
+        return _result(source="anthropic:model-id")
 
-    return _result(source="anthropic:model-id")
-
+    return _result(
+        supports_thinking=True,
+        effort_levels=levels,
+        source="anthropic:official-model-matrix",
+        can_disable_thinking=not always_on,
+        summary_channel=True,
+    )
 
 def openai_compatible_model_capabilities(model, supported_parameters=None, base_url=""):
     """Read OpenRouter-style supported_parameters or use narrow known model IDs.
