@@ -25,6 +25,13 @@ TOOL_ACTIVITIES = {
     "terminal": "Running the command",
     "git": "Working with git",
     "github": "Asking GitHub",
+    "noviqx_github_get_repository": "Reading repository details",
+    "noviqx_github_list_issues": "Listing GitHub issues",
+    "noviqx_github_get_pull_request": "Reading pull request",
+    "noviqx_github_list_workflow_runs": "Checking GitHub Actions",
+    "noviqx_github_create_branch": "Creating GitHub branch",
+    "noviqx_github_create_issue": "Creating GitHub issue",
+    "noviqx_github_create_pull_request": "Creating pull request",
     "noviqx_github_get_file": "Reading from GitHub",
     "noviqx_github_update_file": "Updating GitHub file",
     "get_me": "get_me",
@@ -116,6 +123,15 @@ def activity_detail(name, arguments=None):
         repo = str(args.get("repo") or "")
         detail = f"{repo}/{path}" if repo else path
         return detail[:120]
+    if lowered.startswith("noviqx_github_"):
+        repo = str(args.get("repo") or "")
+        if "number" in args:
+            return f"{repo} #{args.get('number')}"[:120]
+        if "branch" in args:
+            return f"{repo} · {args.get('branch')}"[:120]
+        if "title" in args:
+            return f"{repo} · {args.get('title')}"[:120]
+        return repo[:120]
     if lowered == "get_me":
         return "GitHub App installation identity"
     return ""
