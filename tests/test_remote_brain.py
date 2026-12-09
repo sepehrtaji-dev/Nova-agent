@@ -618,7 +618,7 @@ class ProviderSelectionTests(unittest.TestCase):
         result = wrapper.generate_stream("hello", lambda _token: None)
         self.assertEqual(result, "answer")
         self.assertFalse(wrapper.thinking_enabled)
-        self.assertNotIn("think", backend.received)
+        self.assertIs(backend.received["think"], False)
 
     def test_binary_remote_reasoning_support_can_enable_think_without_effort_enum(self):
         from model.effort import EffortAwareBrain
