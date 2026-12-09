@@ -236,6 +236,34 @@ class OllamaBrain:
             on_summary(summary)
         return summary
 
+    @staticmethod
+    def _show_model_info_raw(model):
+        """Read raw /api/show JSON when the SDK response schema omits fields."""
+        import urllib.request
+        from urllib.parse import urlsplit
+
+        host = str(os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434").strip()
+        if not host:
+            host = "http://127.0.0.1:11434"
+        if "://" not in host:
+            host = "http://" + host
+        parsed = urlsplit(host)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("OLLAMA_HOST must be an HTTP(S) URL")
+        endpoint = host.rstrip("/") + "/api/show"
+        payload = json.dumps({"model": str(model)}).encode("utf-8")
+        request = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5.0) as response:
+            result = json.loads(response.read().decode("utf-8", "replace"))
+        if not isinstance(result, dict):
+            raise ValueError("Ollama /api/show returned a non-object response")
+        return result
+
     def _thinking_info(self):
         """Fetch and cache /api/show thinking metadata for the active model."""
         if not self.model:
@@ -244,9 +272,23 @@ class OllamaBrain:
             return {}
         if self._thinking_info_model != self.model:
             try:
-                self._thinking_info_cache = ollama.show(self.model)
-            except Exception:
-                self._thinking_info_cache = {}
+                info = ollama.show(self.model)
+                # Dict responses preserve arbitrary fields. SDK model objects
+                # may not expose newer server fields, so use raw JSON in that case.
+                if isinstance(info, dict) or self._field(info, "thinking", None) is not None:
+                    self._thinking_info_cache = info
+                else:
+                    self._thinking_info_cache = self._show_model_info_raw(self.model)
+            except Exception as sdk_error:
+                try:
+                    self._thinking_info_cache = self._show_model_info_raw(self.model)
+                except Exception as raw_error:
+                    self._thinking_info_cache = {
+                        "probe_error": (
+                            f"{type(raw_error).__name__}: {raw_error}; "
+                            f"SDK fallback: {type(sdk_error).__name__}: {sdk_error}"
+                        )
+                    }
             self._thinking_info_model = self.model
             self._thinking_supported_cache = None
         return self._thinking_info_cache or {}
