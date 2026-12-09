@@ -50,7 +50,13 @@ NOVIQX_AGENT_OPERATIONS = {
     "list_dependabot_alerts": {"method":"GET","path":"/repos/{repo}/dependabot/alerts","required":["repo"],"optional":["state","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","limit":"per_page","page":"page"}},
     "list_code_scanning_alerts": {"method":"GET","path":"/repos/{repo}/code-scanning/alerts","required":["repo"],"optional":["state","tool_name","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","tool_name":"tool_name","limit":"per_page","page":"page"}},
     "list_secret_scanning_alerts": {"method":"GET","path":"/repos/{repo}/secret-scanning/alerts","required":["repo"],"optional":["state","limit","page"],"path_fields":["repo"],"query_fields":{"state":"state","limit":"per_page","page":"page"}},
-    "list_repository_collaborators": {"method":"GET","path":"/repos/{repo}/collaborators","required":["repo"],"optional":["affiliation","permission","limit","page"],"path_fields":["repo"],"query_fields":{"affiliation":"affiliation","permission":"permission","limit":"per_page","page":"page"}}
+    "list_repository_collaborators": {"method":"GET","path":"/repos/{repo}/collaborators","required":["repo"],"optional":["affiliation","permission","limit","page"],"path_fields":["repo"],"query_fields":{"affiliation":"affiliation","permission":"permission","limit":"per_page","page":"page"}},
+    "search_repositories": {"method":"GET","path":"/search/repositories","required":["query"],"optional":["limit","page"],"query_fields":{"query":"q","limit":"per_page","page":"page"}},
+    "get_commit": {"method":"GET","path":"/repos/{repo}/commits/{commit_sha}","required":["repo","commit_sha"],"path_fields":["repo","commit_sha"]},
+    "list_check_runs_for_ref": {"method":"GET","path":"/repos/{repo}/commits/{ref}/check-runs","required":["repo","ref"],"optional":["limit","page"],"path_fields":["repo","ref"],"query_fields":{"limit":"per_page","page":"page"}},
+    "list_commit_statuses": {"method":"GET","path":"/repos/{repo}/commits/{ref}/statuses","required":["repo","ref"],"optional":["limit","page"],"path_fields":["repo","ref"],"query_fields":{"limit":"per_page","page":"page"}},
+    "get_commit_combined_status": {"method":"GET","path":"/repos/{repo}/commits/{ref}/status","required":["repo","ref"],"path_fields":["repo","ref"]},
+    "list_workflow_run_artifacts": {"method":"GET","path":"/repos/{repo}/actions/runs/{run_id}/artifacts","required":["repo","run_id"],"optional":["limit","page"],"path_fields":["repo","run_id"],"query_fields":{"limit":"per_page","page":"page"}}
 }
 
 
