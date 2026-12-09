@@ -387,7 +387,7 @@ class NoviqXGitHub:
             if key in values and values[key] not in allowed_values:
                 raise ValueError(f"{key} must be one of: {', '.join(sorted(allowed_values))}.")
 
-        encoded = {
+        encoded = {}
         for key in spec.get("path_fields", ()):
             value = values[key]
             if key == "repo":
