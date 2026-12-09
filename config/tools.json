@@ -374,6 +374,20 @@
       }
     },
     {
+      "name": "get_me",
+      "description": "Get the authenticated NoviqX GitHub App identity, the GitHub user or organization where it is installed, repository-selection mode, and granted App permissions. This identifies the App installation, not the human who configured it.",
+      "module": "integrations.noviqx.registry_tools",
+      "class": "NoviqXGitHubTools",
+      "method": "get_me",
+      "capability": "git",
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "noviqx_github_get_file",
       "description": "Read a UTF-8 file from a GitHub repository through the NoviqX GitHub App installation. Use this before editing a remote file; it returns the current content and blob SHA.",
       "module": "integrations.noviqx.registry_tools",
