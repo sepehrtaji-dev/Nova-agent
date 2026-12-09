@@ -330,23 +330,39 @@ class MarkdownLabel(QTextBrowser):
         """
         self.document().setDefaultStyleSheet(body_style)
         self.setHtml(text)
-        
+
         self._last_document_width = 0
-        self.document().contentsChanged.connect(self.update_height)
+        self._height_update_pending = False
+        self.document().contentsChanged.connect(self._schedule_height_update)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        # Wait until the parent chat layout assigns the real viewport width.
+        # Measuring at QTextBrowser's tiny default width clips long replies.
+        self._schedule_height_update()
+
+    def _schedule_height_update(self):
+        if self._height_update_pending:
+            return
+        self._height_update_pending = True
+        QTimer.singleShot(0, self.update_height)
 
     def update_height(self):
+        self._height_update_pending = False
         width = max(1, self.viewport().width())
         self.document().setTextWidth(width)
+        document_size = self.document().documentLayout().documentSize()
         self._last_document_width = width
-        height = int(self.document().size().height() + 10)
+        height = int(math.ceil(document_size.height()) + 10)
         self.setFixedHeight(max(24, height))
+        self.updateGeometry()
+        parent_layout = self.parentWidget().layout() if self.parentWidget() else None
+        if parent_layout is not None:
+            parent_layout.invalidate()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = max(1, self.viewport().width())
         if width != self._last_document_width:
-            self.update_height()
+            self._schedule_height_update()
 
     def wheelEvent(self, event):
         # This browser is sized to its full document height and has no
@@ -550,7 +566,6 @@ class ModelCapabilityWorker(QThread):
         try:
             from model.capabilities import (
                 anthropic_model_capabilities,
-                ollama_model_capabilities,
                 openai_compatible_model_capabilities,
             )
             wrapped = getattr(self.core, "brain", None)
@@ -559,8 +574,11 @@ class ModelCapabilityWorker(QThread):
             backend_name = type(brain).__name__
 
             if backend_name == "OllamaBrain":
-                import ollama
-                capabilities = ollama_model_capabilities(ollama.show(model))
+                getter = getattr(brain, "get_model_capabilities", None)
+                capabilities = getter() if callable(getter) else {
+                    **capabilities,
+                    "probe_error": "Ollama capability reader is unavailable",
+                }
             elif backend_name == "AnthropicBrain":
                 capabilities = anthropic_model_capabilities(model)
             elif backend_name == "OpenAICompatibleBrain":
@@ -598,8 +616,8 @@ class ModelCapabilityWorker(QThread):
                     supported_parameters=supported_parameters,
                     base_url=base_url,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            capabilities["probe_error"] = f"{type(exc).__name__}: {exc}"
         self.capabilities_ready.emit(self.core, capabilities)
 
 
@@ -729,7 +747,6 @@ class StreamingMessageWidget(QFrame):
         self.editor.setFrameShape(QFrame.NoFrame)
         self.editor.setStyleSheet(f"QPlainTextEdit {{ background: transparent; border: none; color: {TEXT}; font-size: {int(font_size)}px; padding: 0; }}")
         self.editor.setMinimumHeight(28)
-        self.editor.setMaximumHeight(360)
         body.addWidget(self.editor)
         layout.addLayout(body, 1)
 
@@ -2173,6 +2190,7 @@ class NovaWindow(QMainWindow):
             return
         from model.capabilities import supported_effort_levels
         capabilities = dict(capabilities or {})
+        self._model_capabilities_status = "error" if capabilities.get("probe_error") else "ready"
         self._model_capability_cache[self._model_capability_key(core)] = capabilities
         self._model_capabilities = capabilities
         capability_setter = getattr(getattr(core, "brain", None), "set_model_capabilities", None)
@@ -2208,6 +2226,7 @@ class NovaWindow(QMainWindow):
             return
         key = self._model_capability_key(core)
         self._model_capabilities = {}
+        self._model_capabilities_status = "loading"
         self._refresh_thinking_control()
         cached = self._model_capability_cache.get(key)
         if cached is not None:
@@ -2702,8 +2721,17 @@ class NovaWindow(QMainWindow):
             menu.addAction(effort_action)
         else:
             menu.addSection("EFFORT")
-            unavailable = menu.addAction("No adjustable effort levels published by this model")
+            capability_status = getattr(self, "_model_capabilities_status", "loading")
+            if capability_status == "loading":
+                message = "Checking this model's supported effort levels…"
+            elif capability_status == "error":
+                message = "Could not verify this model's effort capabilities"
+            else:
+                message = "This model does not publish adjustable effort levels"
+            unavailable = menu.addAction(message)
             unavailable.setEnabled(False)
+            if capability_status == "error":
+                unavailable.setToolTip(str(self._model_capabilities.get("probe_error") or "Capability lookup failed."))
         menu.addSeparator()
         menu.addAction("Refresh local models").triggered.connect(self._start_model_discovery)
         menu.addAction("Refresh remote model catalogs").triggered.connect(self._start_remote_model_discovery)
