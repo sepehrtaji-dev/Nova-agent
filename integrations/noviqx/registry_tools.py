@@ -37,6 +37,12 @@ class NoviqXGitHubTools:
             raise ValueError(f"{name} must be a non-empty string.")
         return value
 
+    def get_me(self, input_data=None):
+        """Return NoviqX's GitHub App identity and installed account details."""
+        if input_data not in (None, "", {}):
+            self._parse_input(input_data)
+        return json.dumps(self.github.get_me(), ensure_ascii=False)
+
     def get_file(self, input_data):
         """Input: repo, path, branch. Returns the remote UTF-8 content and blob SHA."""
         data = self._parse_input(input_data)
