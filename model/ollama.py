@@ -170,6 +170,7 @@ class OllamaBrain:
         self._thinking_supported_cache = None
         self._thinking_info_model = None
         self._thinking_info_cache = None
+        self._capabilities_override = None
 
     @staticmethod
     def _discover_model():
@@ -250,66 +251,39 @@ class OllamaBrain:
             self._thinking_supported_cache = None
         return self._thinking_info_cache or {}
 
+    def set_model_capabilities(self, capabilities):
+        """Install metadata measured by the desktop's background /api/show probe."""
+        from model.capabilities import ollama_model_capabilities
+        if not isinstance(capabilities, dict):
+            capabilities = {}
+        self._capabilities_override = dict(capabilities)
+        self._thinking_supported_cache = bool(capabilities.get("supports_thinking"))
+
+    def get_model_capabilities(self):
+        """Return measured model capabilities; query /api/show only as fallback."""
+        from model.capabilities import ollama_model_capabilities
+        if isinstance(self._capabilities_override, dict):
+            return dict(self._capabilities_override)
+        return ollama_model_capabilities(self._thinking_info())
+
     def supports_thinking(self):
         """Return true only when Ollama advertises a native thinking channel."""
-        if not self.model:
-            self.model = self._discover_model()
-        if not self.model:
-            self._thinking_supported_cache = False
-            return False
-        if (
-            self._thinking_info_model == self.model
-            and self._thinking_supported_cache is not None
-        ):
-            return self._thinking_supported_cache
-        info = self._thinking_info()
-        metadata = self._field(info, "thinking")
-        values = self._field(metadata, "values", None)
-        if isinstance(values, (list, tuple)):
-            self._thinking_supported_cache = any(
-                value is True or (isinstance(value, str) and bool(value.strip()))
-                for value in values
-            )
-        else:
-            capabilities = self._field(info, "capabilities", []) or []
-            self._thinking_supported_cache = any(
-                str(value).casefold() == "thinking" for value in capabilities
-            )
-        return self._thinking_supported_cache
+        return bool(self.get_model_capabilities().get("supports_thinking"))
 
     def think_value_for_effort(self, effort="medium"):
-        """Resolve Nova effort to a think value actually supported by this model."""
-        value = str(effort or "medium").strip().lower()
+        """Resolve to a named Ollama think value only when /api/show advertises it."""
+        value = str(effort or "medium").strip().casefold()
         if value == "off":
             return False
-        if not self.model:
-            self.model = self._discover_model()
-        try:
-            info = self._thinking_info()
-            metadata = self._field(info, "thinking")
-            values = self._field(metadata, "values", None)
-            if isinstance(values, (list, tuple)):
-                if True in values:
-                    return True
-                named = [item for item in values if isinstance(item, str) and item.strip()]
-                if named:
-                    requested = {
-                        "low": "low", "medium": "medium", "high": "high",
-                        "max": "max", "novacode": "high",
-                    }.get(value, "medium")
-                    if requested in named:
-                        return requested
-                    default = self._field(metadata, "default")
-                    if default in named:
-                        return default
-                    return named[-1]
-                return None
-            capabilities = self._field(info, "capabilities", []) or []
-            if any(str(item).casefold() == "thinking" for item in capabilities):
-                return True
-        except Exception:
-            pass
-        return None
+        capabilities = self.get_model_capabilities()
+        if not capabilities.get("supports_thinking"):
+            return False
+        levels = tuple(capabilities.get("effort_levels") or ())
+        if levels:
+            if value not in levels:
+                value = "medium" if "medium" in levels else levels[0]
+            return value
+        return True
 
     def generate_tool_turn(self, messages, tools, system_prompt=None, options=None, think=None):
         """Run one native tool-calling turn through Ollama's chat API."""
