@@ -374,7 +374,7 @@ class NoviqXGitHub:
                 values[key] = value
 
         enum_values = {
-            "state": {"open", "closed", "all", "merged", "draft"},
+            "state": {"open", "closed", "all", "merged", "draft", "dismissed", "fixed", "auto_dismissed", "resolved"},
             "direction": {"asc", "desc"},
             "merge_method": {"merge", "squash", "rebase"},
             "event": {"COMMENT", "APPROVE", "REQUEST_CHANGES"},
@@ -403,7 +403,11 @@ class NoviqXGitHub:
         query = {}
         for argument, parameter in spec.get("query_fields", {}).items():
             if argument in values:
-                query[parameter] = min(values[argument], 100) if argument == "limit" else values[argument]
+                query[parameter] = (
+                    min(values[argument], 100) if argument == "limit"
+                    else ("1" if values[argument] else "0") if argument == "recursive"
+                    else values[argument]
+                )
         payload = {
             field: values[field]
             for field in spec.get("payload_fields", ())
