@@ -247,7 +247,10 @@ class TerminalTool:
                 command = input_data
 
         if not isinstance(command, str):
-            return None, None, None
+            # Keep the parser's four-value contract for every input shape.
+            # run() can then return its normal validation message instead of
+            # raising an unpacking ValueError before reaching its try block.
+            return None, location.strip() if isinstance(location, str) else "projects", stdin_data, working_directory.strip()
 
         if not isinstance(location, str):
             location = "projects"
