@@ -246,12 +246,6 @@ class TerminalTool:
             except json.JSONDecodeError:
                 command = input_data
 
-        if not isinstance(command, str):
-            # Keep the parser's four-value contract for every input shape.
-            # run() can then return its normal validation message instead of
-            # raising an unpacking ValueError before reaching its try block.
-            return None, location.strip() if isinstance(location, str) else "projects", stdin_data, working_directory.strip()
-
         if not isinstance(location, str):
             location = "projects"
 
@@ -259,6 +253,12 @@ class TerminalTool:
             stdin_data = str(stdin_data)
         if not isinstance(working_directory, str) or not working_directory.strip():
             working_directory = "."
+
+        if not isinstance(command, str):
+            # Preserve the four-value parser contract for every input shape.
+            # run() can return its normal validation message without an
+            # unpacking error escaping before the execution try block.
+            return None, location.strip(), stdin_data, working_directory.strip()
 
         return command.strip(), location.strip(), stdin_data, working_directory.strip()
 
