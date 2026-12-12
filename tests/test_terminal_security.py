@@ -36,6 +36,16 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertFalse(self.tool._is_blocked("python -m compileall -q agent tools"))
         self.assertFalse(self.tool._is_blocked("echo ok"))
 
+    def test_non_string_command_returns_validation_error_without_crashing(self):
+        for input_data in (123, None, ["python", "--version"],
+                           {"command": 123}, {"command": None}):
+            with self.subTest(input_data=input_data):
+                result = self.tool.run(input_data)
+                self.assertEqual(
+                    result,
+                    "Terminal error: command must be a non-empty string.",
+                )
+
     def test_malformed_command_is_blocked(self):
         self.assertTrue(self.tool._is_blocked('python "unterminated'))
 
