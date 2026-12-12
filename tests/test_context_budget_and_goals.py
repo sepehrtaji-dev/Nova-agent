@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from agent.context_budget import compact_definitions, estimate_tokens, fit_messages
+from agent.context_budget import compact_definitions, estimate_tokens, fit_messages, fit_prompt_components
 from agent.goals import describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals
 from agent.tool_loop import _infer_output_path
 
@@ -103,6 +103,60 @@ class FitMessagesTests(unittest.TestCase):
         for index, message in enumerate(fitted):
             if message["role"] == "tool":
                 self.assertEqual(fitted[index - 1]["role"] in ("assistant", "tool"), True)
+
+    def test_fixed_prompt_is_compressed_to_leave_room_for_first_message(self):
+        definitions = [{
+            "type": "function",
+            "function": {
+                "name": f"tool_{index}",
+                "description": "Detailed tool description. " * 120,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Path details. " * 80},
+                    },
+                },
+            },
+        } for index in range(5)]
+        system_prompt = "Core safety and identity instructions. " * 500
+
+        compact_system, compact_tools = fit_prompt_components(
+            system_prompt, definitions, budget_tokens=4096,
+        )
+        fixed = estimate_tokens(compact_system) + estimate_tokens(compact_tools)
+        self.assertLessEqual(
+            fixed,
+            4096 - 1536 - 1000,
+            "fixed prompt material must leave room for the first user message",
+        )
+        self.assertEqual(
+            [item["function"]["name"] for item in compact_tools],
+            [item["function"]["name"] for item in definitions],
+        )
+        self.assertTrue(compact_system.startswith("Core safety and identity instructions."))
+
+    def test_fixed_prompt_compaction_keeps_tool_schemas_and_input_names(self):
+        definitions = [{
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "description": "Read a file. " * 200,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Path to read. " * 100},
+                    },
+                    "required": ["path"],
+                },
+            },
+        }]
+        _, compact_tools = fit_prompt_components(
+            "System instructions. " * 100, definitions, budget_tokens=4096,
+        )
+        schema = compact_tools[0]["function"]["parameters"]
+        self.assertEqual(compact_tools[0]["function"]["name"], "read_file")
+        self.assertEqual(schema["properties"]["path"]["type"], "string")
+        self.assertEqual(schema["required"], ["path"])
 
     def test_compact_definitions_shorten_descriptions(self):
         definitions = [{"type": "function", "function": {
