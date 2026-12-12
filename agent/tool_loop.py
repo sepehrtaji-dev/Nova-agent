@@ -41,12 +41,15 @@ _FILE_NAME = re.compile(
 
 
 def _infer_output_path(request):
-    """File name the user asked for, else a sensible default."""
+    """Return only an explicitly requested output path; never guess a filename."""
     text = str(request or "")
     named = _FILE_NAME.search(text)
     if named:
-        return named.group(1)
-    return "README.md" if re.search(r"read\s?me", text, re.IGNORECASE) else "notes.md"
+        return named.group(1) or named.group(2)
+    if re.search(r"\b(?:write|create|make|save|generate|produce|draft|export)\b"
+                 r"[^.!?\n]{0,24}\bread\s?me(?:\.md)?\b", text, re.IGNORECASE):
+        return "README.md"
+    return None
 
 
 class ToolLoopError(RuntimeError):
@@ -420,6 +423,11 @@ class ToolCallingLoop:
         ):
             return ""
         path = _infer_output_path(user_message)
+        if not path:
+            # The request may mention an input file (for example, a script
+            # that reads config.json). Never turn that mention into a write
+            # target or silently fall back to README.md/notes.md.
+            return ""
         self._status("Writing the requested file...")
         result = self._execute_call("write_file", {"path": path}, self._call_context(user_message, messages))
         if not result.get("ok") or result.get("verification") == "failed":
