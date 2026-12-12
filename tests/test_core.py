@@ -223,9 +223,9 @@ class CoreTests(unittest.TestCase):
 
         core = NovaCore.__new__(NovaCore)
         core.brain = SimpleNamespace(brain=object())
-        with mock.patch("agent.core.backend_kind", return_value="local"), \\
-             mock.patch.dict("os.environ", {"NOVA_NUM_CTX": "24576"}):
-            self.assertEqual(core._effective_context_window_tokens(), 24576)
+        with mock.patch("agent.core.backend_kind", return_value="local"):
+            with mock.patch.dict("os.environ", {"NOVA_NUM_CTX": "24576"}):
+                self.assertEqual(core._effective_context_window_tokens(), 24576)
 
     def test_reported_context_window_takes_precedence_for_remote_brain(self):
         from types import SimpleNamespace
