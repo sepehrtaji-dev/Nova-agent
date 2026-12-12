@@ -17,6 +17,22 @@ class AppUIComponentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_failed_capability_probe_is_not_cached(self):
+        from types import SimpleNamespace
+
+        core = object()
+        window = SimpleNamespace(
+            core=object(),
+            _model_capability_cache={("OllamaBrain", "model-a", ""): {"supports_thinking": True}},
+            _model_capability_key=lambda _core: ("OllamaBrain", "model-a", ""),
+        )
+        NovaWindow._on_model_capabilities_ready(
+            window, core, {"probe_error": "temporary probe failure"}
+        )
+        self.assertNotIn(
+            ("OllamaBrain", "model-a", ""), window._model_capability_cache
+        )
+
     def test_model_settings_dialog_has_navigable_categories(self):
         dialog = ModelSettingsDialog(
             {"provider": "local", "remote_models": "[]", "effort": "medium"},
