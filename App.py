@@ -2345,15 +2345,18 @@ class NovaWindow(QMainWindow):
         levels = supported_effort_levels(capabilities)
         preferred = str(self._settings.get("effort") or self._effort).casefold()
         default = str(capabilities.get("default_effort") or "").casefold()
-        if levels:
+        # Missing levels and failed probes mean "unknown", not "off". Keep
+        # the user's persisted preference intact until a model advertises a
+        # concrete set of supported effort values.
+        if levels and not capabilities.get("probe_error"):
             self._effort = preferred if preferred in levels else (
                 default if default in levels else ("medium" if "medium" in levels else levels[0])
             )
+            self._settings["effort"] = self._effort
+            self._apply_effort(self._effort)
+            save_settings(self._settings)
         else:
-            self._effort = "off"
-        self._settings["effort"] = self._effort
-        self._apply_effort(self._effort)
-        save_settings(self._settings)
+            self._effort = preferred
         self._refresh_thinking_control()
         self._refresh_model_labels()
 
