@@ -47,6 +47,8 @@ def _cut(text, limit):
 
 def _first_sentences(text, limit):
     text = " ".join(str(text or "").split())
+    if limit <= 0:
+        return ""
     if len(text) <= limit:
         return text
     window = text[:limit]
@@ -196,3 +198,41 @@ def fit_messages(messages, *, budget_tokens, fixed_tokens=0, protect_index=None)
             del work[0]
             protect_index -= 1
     return work
+
+
+def fit_prompt_components(system_prompt, definitions, *, budget_tokens):
+    """Compress fixed prompt material before rejecting a small-context request.
+
+    Tool names and JSON schemas are retained; verbose descriptions are reduced
+    first. The system prompt is shortened only as a last resort, preserving its
+    leading instructions.
+    """
+    system = str(system_prompt or "")
+    compacted = copy.deepcopy(definitions or [])
+    target = max(0, int(budget_tokens) - OUTPUT_RESERVE_TOKENS - MIN_ALLOWANCE_TOKENS)
+
+    variants = (
+        (220, 100),
+        (120, 60),
+        (60, 30),
+        (24, 12),
+        (0, 0),
+    )
+    for description_limit, property_limit in variants:
+        compacted = compact_definitions(
+            definitions,
+            max_description=description_limit,
+            max_property_description=property_limit,
+        )
+        fixed = estimate_tokens(system) + estimate_tokens(compacted)
+        if fixed <= target:
+            return system, compacted
+
+    # Keep the system's opening policy/identity instructions while reserving
+    # room for tool schemas, the user's request, and the model's response.
+    tool_tokens = estimate_tokens(compacted)
+    system_allowance = max(0, target - tool_tokens)
+    if estimate_tokens(system) > system_allowance:
+        system = _cut(system, system_allowance * CHARS_PER_TOKEN) if system_allowance else ""
+
+    return system, compacted
