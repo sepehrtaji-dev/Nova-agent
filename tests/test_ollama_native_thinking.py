@@ -18,6 +18,41 @@ class Chunk:
 
 
 class OllamaNativeThinkingTests(unittest.TestCase):
+    def test_empty_capability_override_falls_back_to_fresh_probe(self):
+        brain = OllamaBrain(model="model-a")
+        brain.set_model_capabilities({})
+        with patch("model.ollama.ollama.show", return_value={
+            "thinking": {"values": [False, True], "default": True},
+            "capabilities": ["completion", "thinking"],
+        }) as show:
+            self.assertTrue(brain.supports_thinking())
+            show.assert_called_once_with("model-a")
+
+    def test_failed_capability_override_is_not_cached(self):
+        brain = OllamaBrain(model="model-a")
+        brain.set_model_capabilities({"probe_error": "temporary failure"})
+        with patch("model.ollama.ollama.show", return_value={
+            "thinking": {"values": [False, True], "default": True},
+            "capabilities": ["completion", "thinking"],
+        }) as show:
+            self.assertTrue(brain.supports_thinking())
+            show.assert_called_once_with("model-a")
+
+    def test_switching_models_clears_previous_capability_override_and_probe_cache(self):
+        brain = OllamaBrain(model="model-a")
+        brain.set_model_capabilities({
+            "supports_thinking": False,
+            "effort_levels": (),
+            "source": "desktop-probe",
+        })
+        brain.model = "model-b"
+        with patch("model.ollama.ollama.show", return_value={
+            "thinking": {"values": [False, True], "default": True},
+            "capabilities": ["completion", "thinking"],
+        }) as show:
+            self.assertTrue(brain.supports_thinking())
+            show.assert_called_once_with("model-b")
+
     def test_detects_thinking_from_ollama_show_metadata(self):
         brain = OllamaBrain(model="gemma4:latest")
         with patch("model.ollama.ollama.show", return_value={
