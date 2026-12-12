@@ -49,9 +49,9 @@ class EffortAwareBrain:
         if not capabilities.get("supports_thinking"):
             self.thinking_enabled = False
         levels = supported_effort_levels(capabilities)
-        if self.effort not in {"off", *levels}:
+        if levels and not capabilities.get("probe_error") and self.effort not in {"off", *levels}:
             default = str(capabilities.get("default_effort") or "").casefold()
-            self.effort = default if default in levels else ("medium" if "medium" in levels else (levels[0] if levels else "off"))
+            self.effort = default if default in levels else ("medium" if "medium" in levels else levels[0])
 
     def supports_thinking(self):
         return bool(self.get_model_capabilities().get("supports_thinking"))
@@ -67,8 +67,10 @@ class EffortAwareBrain:
         if value == "off":
             self.effort = "off"
         elif not levels:
-            # There is no model-advertised effort selector for this backend.
-            self.effort = "off"
+            # Unknown or unadvertised capabilities must not erase the user's
+            # selection. The adapters below still omit unsupported effort
+            # parameters until a concrete capability set is available.
+            self.effort = value
         elif value in levels:
             self.effort = value
         else:
@@ -85,9 +87,9 @@ class EffortAwareBrain:
                 # A binary-thinking model has no effort enum. Ask its adapter
                 # for the native enabled value rather than mapping "off" to
                 # think=False (the UI toggle is the independent on/off switch).
-                value = resolver(
-                    self.effort if self.effort != "off" else "medium"
-                )
+                levels = supported_effort_levels(capabilities)
+                selected = self.effort if self.effort in levels else "medium"
+                value = resolver(selected)
             except Exception:
                 value = None
             if isinstance(value, (bool, str)):
