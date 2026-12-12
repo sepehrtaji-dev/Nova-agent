@@ -176,7 +176,8 @@ def fit_messages(messages, *, budget_tokens, fixed_tokens=0, protect_index=None)
     ]
     if latest:
         others = total() - sum(message_tokens(work[i]) for i in latest)
-        room_chars = max(0, allowance - others) * CHARS_PER_TOKEN
+        # Worst-case Unicode density: one code point may consume one token.
+        room_chars = max(0, allowance - others)
         per_message = max(MIN_LATEST_RESULT_CHARS, room_chars // len(latest))
         for i in latest:
             work[i] = _shorten_tool_message(work[i], per_message)
@@ -244,6 +245,8 @@ def fit_prompt_components(system_prompt, definitions, *, budget_tokens):
     tool_tokens = estimate_tokens(compacted)
     system_allowance = max(0, target - tool_tokens)
     if estimate_tokens(system) > system_allowance:
-        system = _cut(system, system_allowance * CHARS_PER_TOKEN) if system_allowance else ""
+        # Use a Unicode-safe character ceiling; ASCII-only scaling can
+        # reintroduce the same undercount while trimming a multilingual prompt.
+        system = _cut(system, system_allowance) if system_allowance else ""
 
     return system, compacted
