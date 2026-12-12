@@ -34,8 +34,13 @@ def _is_permanent_failure(result):
     return any(marker in error for marker in _PERMANENT_FAILURES)
 
 
+_FILE_EXTENSION = r"(?:md|txt|json|csv|html?|py|js|ts|ya?ml|toml|ini|cfg|log|c|cpp|h|java|rs|go|sh|docx?|pdf)"
+_FILE_VERB = r"(?:write|create|make|save|generate|produce|draft|export|put|store|output)"
 _FILE_NAME = re.compile(
-    r"\b([\w\-]+\.(?:md|txt|json|csv|html?|py|js|ts|ya?ml|toml|ini|cfg|log|c|cpp|h|java|rs|go|sh))\b",
+    rf"\b{_FILE_VERB}\b\s+(?:(?:the|a|an|my|me|new|updated|final|output|results)\s+){{0,2}}"
+    rf"([\w-]+\.{_FILE_EXTENSION})\b"
+    rf"|\b{_FILE_VERB}\b[^.!?\n]{{0,60}}?\b(?:to|as|into|named|called)\s+"
+    rf"([\w-]+\.{_FILE_EXTENSION})\b",
     re.IGNORECASE,
 )
 
