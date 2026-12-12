@@ -159,14 +159,29 @@ SYSTEM_PROMPT = (
 class OllamaBrain:
 
     @property
+    def model(self):
+        return self._model
+
+    @model.setter
+    def model(self, value):
+        selected = str(value or "").strip()
+        previous = getattr(self, "_model", None)
+        self._model = selected
+        if previous is not None and previous.casefold() != selected.casefold():
+            self._thinking_supported_cache = None
+            self._thinking_info_model = None
+            self._thinking_info_cache = None
+            self._capabilities_override = None
+
+    @property
     def context_window_tokens(self):
         """Tokens available to a native tool turn (used to budget the prompt)."""
         return tool_turn_context_tokens()
 
     def __init__(self, model=None):
-        self.model = str(model or os.getenv("NOVA_MODEL", "")).strip()
-        if not self.model:
-            self.model = self._discover_model()
+        self._model = str(model or os.getenv("NOVA_MODEL", "")).strip()
+        if not self._model:
+            self._model = self._discover_model()
         self._thinking_supported_cache = None
         self._thinking_info_model = None
         self._thinking_info_cache = None
@@ -298,6 +313,15 @@ class OllamaBrain:
         from model.capabilities import ollama_model_capabilities
         if not isinstance(capabilities, dict):
             capabilities = {}
+        if not capabilities or capabilities.get("probe_error"):
+            # Failed/empty probes are unknown, not authoritative metadata.
+            # Drop the override and invalidate a cached failure so the next
+            # capability read can retry /api/show.
+            self._capabilities_override = None
+            self._thinking_info_model = None
+            self._thinking_info_cache = None
+            self._thinking_supported_cache = None
+            return
         self._capabilities_override = dict(capabilities)
         self._thinking_supported_cache = bool(capabilities.get("supports_thinking"))
 
