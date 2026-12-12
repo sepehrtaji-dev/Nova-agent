@@ -65,6 +65,25 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(unmet_goals(goals), [])
 
 
+class TokenEstimateTests(unittest.TestCase):
+    def test_persian_is_not_estimated_with_ascii_three_chars_per_token_ratio(self):
+        persian = "سلام دنیا، این یک متن فارسی برای آزمون تخمین توکن است."
+        self.assertGreaterEqual(estimate_tokens(persian), len(persian))
+
+    def test_cjk_is_counted_conservatively(self):
+        cjk = "这是一个用于测试上下文窗口的中文句子。"
+        self.assertGreaterEqual(estimate_tokens(cjk), len(cjk))
+
+    def test_ascii_keeps_the_existing_approximation(self):
+        ascii_text = "This is a normal English sentence for token estimation."
+        expected = (len(ascii_text) + 2) // 3
+        self.assertEqual(estimate_tokens(ascii_text), expected)
+
+    def test_mixed_unicode_json_uses_non_ascii_density(self):
+        payload = {"message": "Readme", "description": "متن فارسی和中文"}
+        encoded = json.dumps(payload, ensure_ascii=False)
+        self.assertGreater(estimate_tokens(payload), (len(encoded) + 2) // 3)
+
 class FitMessagesTests(unittest.TestCase):
     def build(self, result_chars=30000):
         return [
