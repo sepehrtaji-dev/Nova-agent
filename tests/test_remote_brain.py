@@ -648,7 +648,8 @@ class ProviderSelectionTests(unittest.TestCase):
         wrapper = EffortAwareBrain(backend)
         wrapper.set_thinking_enabled(True)
         self.assertTrue(wrapper.supports_thinking())
-        self.assertEqual(wrapper.effort, "off")
+        # No advertised effort enum must preserve the wrapper preference.
+        self.assertEqual(wrapper.effort, "medium")
         self.assertEqual(wrapper.generate_stream("hello", lambda _token: None), "answer")
         self.assertIs(backend.received.get("think"), True)
 
