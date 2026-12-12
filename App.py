@@ -2334,7 +2334,11 @@ class NovaWindow(QMainWindow):
         from model.capabilities import supported_effort_levels
         capabilities = dict(capabilities or {})
         self._model_capabilities_status = "error" if capabilities.get("probe_error") else "ready"
-        self._model_capability_cache[self._model_capability_key(core)] = capabilities
+        cache_key = self._model_capability_key(core)
+        if capabilities.get("probe_error"):
+            self._model_capability_cache.pop(cache_key, None)
+        else:
+            self._model_capability_cache[cache_key] = capabilities
         self._model_capabilities = capabilities
         capability_setter = getattr(getattr(core, "brain", None), "set_model_capabilities", None)
         if callable(capability_setter):
@@ -2362,9 +2366,13 @@ class NovaWindow(QMainWindow):
 
     def _on_model_capabilities_ready(self, core, capabilities):
         key = self._model_capability_key(core)
-        self._model_capability_cache[key] = dict(capabilities or {})
+        value = dict(capabilities or {})
+        if value.get("probe_error"):
+            self._model_capability_cache.pop(key, None)
+        else:
+            self._model_capability_cache[key] = value
         if core is self.core:
-            self._apply_model_capabilities(core, capabilities)
+            self._apply_model_capabilities(core, value)
 
     def _probe_model_capabilities(self):
         core = self.core
@@ -2375,6 +2383,9 @@ class NovaWindow(QMainWindow):
         self._model_capabilities_status = "loading"
         self._refresh_thinking_control()
         cached = self._model_capability_cache.get(key)
+        if cached is not None and cached.get("probe_error"):
+            self._model_capability_cache.pop(key, None)
+            cached = None
         if cached is not None:
             self._apply_model_capabilities(core, cached)
             return
