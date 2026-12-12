@@ -235,16 +235,41 @@ class RemoteBrainTests(unittest.TestCase):
                 return next(self.lines, b"")
 
         thoughts = []
-        with mock.patch("model.remote.urllib.request.urlopen", return_value=FakeResponse()):
+        self.brain.timeout = 90.0
+        with mock.patch("model.remote.urllib.request.urlopen", return_value=FakeResponse()) as urlopen:
             result = self.brain.generate_tool_turn_stream(
                 messages=[{"role": "user", "content": "hello"}],
                 tools=[],
                 on_thought_delta=thoughts.append,
             )
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 90.0)
         self.assertEqual(thoughts, ["The model is checking the request.", "It has enough context to answer."])
         self.assertEqual(result["thinking"], "The model is checking the request.\nIt has enough context to answer.")
         self.assertNotIn("PRIVATE INTERNAL TRACE", "".join(thoughts))
         self.assertEqual(result["content"], "Ready.")
+
+    def test_text_stream_honors_configured_timeout_above_fifteen_seconds(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def __init__(self):
+                event = {"choices": [{"delta": {"content": "Ready."}}]}
+                self.lines = iter([
+                    ("data: " + json.dumps(event) + "\\n").encode("utf-8"),
+                    b"data: [DONE]\\n",
+                ])
+            def readline(self):
+                return next(self.lines, b"")
+
+        self.brain.timeout = 95.0
+        tokens = []
+        with mock.patch("model.remote.urllib.request.urlopen", return_value=FakeResponse()) as urlopen:
+            result = self.brain.generate_stream("hello", tokens.append)
+        self.assertEqual(result, "Ready.")
+        self.assertEqual(tokens, ["Ready."])
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 95.0)
 
     def test_remote_stream_stops_when_cancellation_event_is_set(self):
         class CancellableResponse:
