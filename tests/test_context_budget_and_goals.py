@@ -68,7 +68,11 @@ class GoalTests(unittest.TestCase):
 class TokenEstimateTests(unittest.TestCase):
     def test_persian_is_not_estimated_with_ascii_three_chars_per_token_ratio(self):
         persian = "سلام دنیا، این یک متن فارسی برای آزمون تخمین توکن است."
-        self.assertGreaterEqual(estimate_tokens(persian), len(persian))
+        ascii_chars = sum(1 for char in persian if ord(char) < 128)
+        non_ascii_chars = len(persian) - ascii_chars
+        expected = (ascii_chars + 2) // 3 + non_ascii_chars
+        self.assertEqual(estimate_tokens(persian), expected)
+        self.assertGreater(estimate_tokens(persian), (len(persian) + 2) // 3)
 
     def test_cjk_is_counted_conservatively(self):
         cjk = "这是一个用于测试上下文窗口的中文句子。"
