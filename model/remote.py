@@ -342,7 +342,7 @@ class OpenAICompatibleBrain:
         tool_parts = {}
         try:
             context = ssl.create_default_context()
-            with urllib.request.urlopen(request, timeout=min(self.timeout, 15.0), context=context) as response:
+            with urllib.request.urlopen(request, timeout=self.timeout, context=context) as response:
                 for raw_line in _iter_stream_lines(response, cancel_event, self.timeout):
                     line = raw_line.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
@@ -675,7 +675,7 @@ class OpenAICompatibleBrain:
         try:
             context = ssl.create_default_context()
             with urllib.request.urlopen(
-                request, timeout=min(self.timeout, 15.0), context=context
+                request, timeout=self.timeout, context=context
             ) as response:
                 for raw_line in _iter_stream_lines(response, cancel_event, self.timeout):
                     line = raw_line.decode("utf-8", "replace").strip()
