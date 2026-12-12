@@ -3,6 +3,7 @@ import unittest
 
 from agent.context_budget import compact_definitions, estimate_tokens, fit_messages
 from agent.goals import describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals
+from agent.tool_loop import _infer_output_path
 
 ALLOWED = {"web_search", "write_file", "edit_file", "read_file"}
 
@@ -33,6 +34,21 @@ class GoalTests(unittest.TestCase):
     def test_named_file_and_negation(self):
         self.assertEqual(self.keys("save the results to notes.md"), ["file"])
         self.assertEqual(self.keys("do not write a file, just search the web"), ["research"])
+
+    def test_input_filename_mentioned_by_a_script_is_not_a_file_goal(self):
+        self.assertEqual(self.keys("Write a script that reads config.json"), [])
+        self.assertEqual(self.keys("Create a program to parse settings.yaml"), [])
+
+    def test_explicit_output_filename_is_a_file_goal(self):
+        self.assertEqual(self.keys("Write config.json"), ["file"])
+        self.assertEqual(self.keys("Save the results to notes.md"), ["file"])
+
+    def test_output_path_inference_never_uses_incidental_input_filename(self):
+        self.assertIsNone(_infer_output_path("Write a script that reads config.json"))
+        self.assertIsNone(_infer_output_path("Create a program to parse settings.yaml"))
+        self.assertEqual(_infer_output_path("Save the results to notes.md"), "notes.md")
+        self.assertEqual(_infer_output_path("Write me a README file"), "README.md")
+        self.assertIsNone(_infer_output_path("Write a file about local AI models"))
 
     def test_goal_needs_an_available_tool(self):
         self.assertEqual(self.keys("write me a readme file", allowed={"web_search"}), [])
