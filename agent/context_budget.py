@@ -12,8 +12,12 @@ from __future__ import annotations
 import copy
 import json
 
-# Conservative: mixed prose, JSON and code average ~3 characters per token.
-CHARS_PER_TOKEN = 3
+# ASCII prose/code averages roughly 3 chars per token, but Persian and
+# CJK commonly tokenize much more densely. Count every non-ASCII code point
+# conservatively as one token rather than letting it inherit the ASCII ratio.
+ASCII_CHARS_PER_TOKEN = 3
+NON_ASCII_CHARS_PER_TOKEN = 1
+CHARS_PER_TOKEN = ASCII_CHARS_PER_TOKEN  # compatibility for legacy callers
 OUTPUT_RESERVE_TOKENS = 1536
 MIN_ALLOWANCE_TOKENS = 1000
 OLD_RESULT_CHARS = 600
@@ -24,7 +28,13 @@ _SHORTENED = "\n[shortened to fit the model's context window]"
 
 def estimate_tokens(value):
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    return max(1, (len(text) + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN)
+    ascii_chars = sum(1 for char in text if ord(char) < 128)
+    non_ascii_chars = len(text) - ascii_chars
+    estimate = (
+        (ascii_chars + ASCII_CHARS_PER_TOKEN - 1) // ASCII_CHARS_PER_TOKEN
+        + (non_ascii_chars + NON_ASCII_CHARS_PER_TOKEN - 1) // NON_ASCII_CHARS_PER_TOKEN
+    )
+    return max(1, estimate)
 
 
 def message_tokens(message):
