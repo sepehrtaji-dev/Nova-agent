@@ -692,15 +692,36 @@ class NovaCore:
         if text:
             self._status("THINKING_UPDATE:" + text[:500])
 
+    def _effective_context_window_tokens(self):
+        """Return the active backend's context budget without shrinking hosted models."""
+        window = getattr(getattr(self, "brain", None), "context_window_tokens", None)
+        if isinstance(window, int) and not isinstance(window, bool) and window >= 2048:
+            return window
+
+        # NovaCore wraps providers in EffortAwareBrain; inspect the real backend
+        # so remote providers use the hosted tool-loop budget, not local Ollama's
+        # conservative NOVA_NUM_CTX default.
+        backend = getattr(self, "brain", None)
+        backend = getattr(backend, "brain", backend)
+        try:
+            if backend_kind(backend) == "remote":
+                return ToolCallingLoop.DEFAULT_CONTEXT_TOKENS
+        except Exception:
+            pass
+
+        try:
+            configured = int(os.getenv("NOVA_NUM_CTX", "16384"))
+        except (TypeError, ValueError):
+            configured = 16384
+        return max(2048, configured)
+
     def _publish_context_usage(self):
         """Publish a conservative conversation-token estimate to the desktop UI."""
         try:
             from agent.context_budget import OUTPUT_RESERVE_TOKENS, message_tokens
             messages = getattr(getattr(self, "short_memory", None), "messages", [])
             used = sum(message_tokens(item) for item in messages if isinstance(item, dict))
-            window = getattr(getattr(self, "brain", None), "context_window_tokens", None)
-            if not isinstance(window, int) or isinstance(window, bool) or window < 2048:
-                window = int(os.getenv("NOVA_NUM_CTX", "16384"))
+            window = self._effective_context_window_tokens()
             limit = max(1024, int(window) - OUTPUT_RESERVE_TOKENS)
             self._status(f"CONTEXT_USAGE:{used}:{limit}")
             if used >= limit:
@@ -1692,12 +1713,7 @@ class NovaCore:
                         tool_name, tool_input, result, verification
                     )
 
-        try:
-            context_window_tokens = getattr(self.brain, "context_window_tokens", None)
-            if not isinstance(context_window_tokens, int) or isinstance(context_window_tokens, bool) or context_window_tokens < 2048:
-                context_window_tokens = int(os.getenv("NOVA_NUM_CTX", "16384"))
-        except (TypeError, ValueError):
-            context_window_tokens = 16384
+        context_window_tokens = self._effective_context_window_tokens()
 
         loop = ToolCallingLoop(
             brain=self.brain,
