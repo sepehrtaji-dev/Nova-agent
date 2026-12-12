@@ -55,6 +55,39 @@ class EffortAwareBrainTests(unittest.TestCase):
         wrapped.generate("hi")
         self.assertNotIn("reasoning_effort", backend.generate.call_args.kwargs["options"])
 
+    def test_unknown_capabilities_preserve_selected_effort(self):
+        backend = Mock(spec=OpenAICompatibleBrain)
+        wrapped = EffortAwareBrain(backend, "high")
+        self.assertEqual(wrapped.effort, "high")
+        wrapped.set_model_capabilities(capabilities(()))
+        self.assertEqual(wrapped.effort, "high")
+        wrapped.generate("hi")
+        self.assertNotIn("reasoning_effort", backend.generate.call_args.kwargs["options"])
+
+    def test_failed_capability_probe_preserves_selected_effort(self):
+        backend = Mock(spec=OpenAICompatibleBrain)
+        wrapped = EffortAwareBrain(backend, "max")
+        wrapped.set_model_capabilities({
+            **capabilities(()),
+            "probe_error": "endpoint unavailable",
+        })
+        self.assertEqual(wrapped.effort, "max")
+
+    def test_binary_thinking_uses_safe_native_default_without_erasing_preference(self):
+        from model.ollama import OllamaBrain
+
+        backend = Mock(spec=OllamaBrain)
+        backend.think_value_for_effort.side_effect = lambda value: value
+        wrapped = EffortAwareBrain(backend, "high")
+        wrapped.set_model_capabilities({
+            **capabilities((), supports_thinking=True),
+            "can_disable_thinking": False,
+        })
+        wrapped.set_thinking_enabled(True)
+        wrapped.generate("hi")
+        self.assertEqual(wrapped.effort, "high")
+        self.assertEqual(backend.generate.call_args.kwargs["think"], "medium")
+
     def test_native_tool_calls_receive_remote_effort(self):
         backend, wrapped = self.make_remote()
         backend.generate_tool_turn.return_value = {"content": "ok", "tool_calls": []}
