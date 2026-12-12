@@ -38,12 +38,30 @@ class SelfKnowledge:
         registry = getattr(getattr(core, "tools", None), "tools", {}) or {}
         tool_names = sorted(
             name for name in registry
-            if isinstance(name, str) and name.startswith("noviqx_github_")
+            if isinstance(name, str) and (name.startswith("noviqx_github_") or name == "get_me")
         )
         access = getattr(core, "access", {}) or {}
-        key_path = os.getenv("NOVIQX_PRIVATE_KEY_PATH", "").strip()
-        app_id = os.getenv("NOVIQX_APP_ID", "").strip()
-        installation_id = os.getenv("NOVIQX_INSTALLATION_ID", "").strip()
+        # The desktop setup wizard persists configuration in noviqx.json;
+        # reading environment variables only made a correctly configured
+        # wizard installation appear unavailable to the model.
+        try:
+            from integrations.noviqx.settings import load_settings
+            stored = load_settings()
+        except Exception:
+            stored = {}
+
+        key_path = (
+            os.getenv("NOVIQX_PRIVATE_KEY_PATH", "").strip()
+            or str(stored.get("private_key_path", "") or "").strip()
+        )
+        app_id = (
+            os.getenv("NOVIQX_APP_ID", "").strip()
+            or str(stored.get("app_id", "") or "").strip()
+        )
+        installation_id = (
+            os.getenv("NOVIQX_INSTALLATION_ID", "").strip()
+            or str(stored.get("installation_id", "") or "").strip()
+        )
         try:
             key_exists = bool(key_path and Path(key_path).expanduser().is_file())
         except OSError:

@@ -25,7 +25,8 @@ DEFAULT_SETTINGS = {
     "api_model": "",
     "api_key": "",
     "effort": "medium",
-    "assistant_font_size": "16",
+    "assistant_font_size": "18",
+    "context_window_tokens": "16384",
     "remote_models": "[]",
     "active_remote_model_id": "",
     "model_instructions": "",
@@ -57,6 +58,10 @@ def load_settings() -> dict:
                     values[key] = stored[key]
     except (OSError, json.JSONDecodeError):
         pass
+    # 16px was Nova's former built-in default. Promote that legacy default
+    # to 18px so existing installations receive the improved chat readability.
+    if values.get("assistant_font_size") == "16":
+        values["assistant_font_size"] = "18"
     return values
 
 
@@ -128,6 +133,13 @@ def apply_to_environment(settings: dict) -> dict:
     if effort not in {"off", "low", "medium", "high", "max", "novacode"}:
         effort = "medium"
     applied["NOVA_EFFORT"] = effort
+    try:
+        context_tokens = int(settings.get("context_window_tokens", "16384"))
+    except (TypeError, ValueError):
+        context_tokens = 16384
+    context_tokens = min(131072, max(4096, context_tokens))
+    applied["NOVA_NUM_CTX"] = str(context_tokens)
+    applied["NOVA_TOOL_NUM_CTX"] = str(context_tokens)
     try:
         profiles = json.loads(settings.get("remote_models", "[]") or "[]")
         if not isinstance(profiles, list):

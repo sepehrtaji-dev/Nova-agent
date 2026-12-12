@@ -48,18 +48,29 @@ class TerminalTool:
         )
         os.makedirs(self.projects_path, exist_ok=True)
 
-    def _get_cwd(self, location):
+    def _get_cwd(self, location, working_directory="."):
+        """Resolve a folder beneath the selected workspace, never outside it."""
         location = (location or "projects").lower().strip()
-
         if location == "desktop":
-            return self.desktop_path
+            base = os.path.realpath(self.desktop_path)
+        elif location == "projects":
+            base = os.path.realpath(self.projects_path)
+        else:
+            raise ValueError("Invalid location. Use 'projects' or 'desktop'.")
 
-        if location == "projects":
-            return self.projects_path
-
-        raise ValueError(
-            "Invalid location. Use 'projects' or 'desktop'."
-        )
+        relative = str(working_directory or ".").strip() or "."
+        if os.path.isabs(relative) or ntpath.isabs(relative):
+            raise ValueError("working_directory must be relative to the selected workspace.")
+        target = os.path.realpath(os.path.join(base, relative))
+        try:
+            inside = os.path.commonpath((base, target)) == base
+        except ValueError:
+            inside = False
+        if not inside:
+            raise ValueError("working_directory cannot escape the selected workspace.")
+        if not os.path.isdir(target):
+            raise ValueError(f"Working directory does not exist: {relative}")
+        return target
 
     def _is_blocked(self, command):
         lower = command.lower().strip()
@@ -209,11 +220,13 @@ class TerminalTool:
         command = input_data
         location = "projects"
         stdin_data = None
+        working_directory = "."
 
         if isinstance(input_data, dict):
             command = input_data.get("command")
             location = input_data.get("location", "projects")
             stdin_data = input_data.get("input")
+            working_directory = input_data.get("working_directory", ".")
 
         elif isinstance(input_data, str):
             text = input_data.strip()
@@ -228,29 +241,30 @@ class TerminalTool:
                         "projects"
                     )
                     stdin_data = data.get("input")
+                    working_directory = data.get("working_directory", ".")
 
             except json.JSONDecodeError:
                 command = input_data
 
-        if not isinstance(command, str):
-            return None, None, None
-
         if not isinstance(location, str):
             location = "projects"
 
-        if stdin_data is not None and not isinstance(
-            stdin_data,
-            str
-        ):
+        if stdin_data is not None and not isinstance(stdin_data, str):
             stdin_data = str(stdin_data)
+        if not isinstance(working_directory, str) or not working_directory.strip():
+            working_directory = "."
 
-        return command.strip(), location.strip(), stdin_data
+        if not isinstance(command, str):
+            # Preserve the four-value parser contract for every input shape.
+            # run() can return its normal validation message without an
+            # unpacking error escaping before the execution try block.
+            return None, location.strip(), stdin_data, working_directory.strip()
+
+        return command.strip(), location.strip(), stdin_data, working_directory.strip()
 
     def run(self, input_data):
-        """Input object: {\"command\": \"program and arguments\", \"location\": \"projects\"|\"desktop\", \"input\": \"optional stdin\"}. Command is required; shell wrappers are restricted."""
-        command, location, stdin_data = self._parse_input(
-            input_data
-        )
+        """Run one executable in a workspace-confined folder with bounded runtime."""
+        command, location, stdin_data, working_directory = self._parse_input(input_data)
 
         if not command:
             return (
@@ -261,11 +275,12 @@ class TerminalTool:
             return "Command blocked for safety."
 
         try:
-            cwd = self._get_cwd(location)
+            cwd = self._get_cwd(location, working_directory)
 
             self.history.append({
                 "command": command,
                 "location": location,
+                "working_directory": working_directory,
                 "input_provided": stdin_data is not None
             })
             # Limit history to last 100 entries
@@ -349,7 +364,7 @@ class TerminalTool:
             process = subprocess.Popen(cmd_args, **popen_kwargs)
             try:
                 stdout, stderr = process.communicate(
-                    input=stdin_data, timeout=20
+                    input=stdin_data, timeout=90
                 )
             except subprocess.TimeoutExpired:
                 try:
@@ -366,7 +381,7 @@ class TerminalTool:
                     pass
                 return (
                     "STATUS: ERROR\n"
-                    "Terminal command timed out after 20 seconds.\n"
+                    "Terminal command timed out after 90 seconds.\n"
                     "If the program is interactive, provide test input "
                     "through the terminal input field instead of waiting "
                     "for interactive user input."

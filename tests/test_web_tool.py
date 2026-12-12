@@ -66,3 +66,126 @@ class WebFetchSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class WebFetchTransportRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.tool = WebSearchTool()
+
+    def test_dns_answer_with_any_private_address_is_rejected(self):
+        from unittest.mock import patch
+        import socket
+
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        private = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.10.0.8", 443))
+        with patch("tools.web.socket.getaddrinfo", return_value=[public, private]):
+            with self.assertRaisesRegex(ValueError, "non-public IP"):
+                self.tool._resolve_public_url("https://mixed-answer.example/")
+
+    def test_redirect_handler_refuses_redirect_to_loopback(self):
+        from unittest.mock import patch
+        from urllib.request import HTTPRedirectHandler
+        import socket
+
+        public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        class RedirectingOpener:
+            def __init__(self, handlers):
+                redirect_types = [
+                    item for item in handlers
+                    if isinstance(item, type)
+                    and issubclass(item, HTTPRedirectHandler)
+                    and item is not HTTPRedirectHandler
+                ]
+                self.redirect_handler_type = redirect_types[0]
+
+            def open(self, request, timeout):
+                handler = self.redirect_handler_type()
+                return handler.redirect_request(
+                    request, None, 302, "Found", {}, "http://127.0.0.1/private",
+                )
+
+        with patch("tools.web.socket.getaddrinfo", return_value=public), patch(
+            "tools.web.urllib.request.build_opener",
+            side_effect=lambda *handlers: RedirectingOpener(handlers),
+        ):
+            result = self.tool.fetch({"url": "https://public.example/start"})
+
+        self.assertTrue(result.startswith("WEB_FETCH_ERROR:"), result)
+        self.assertIn("non-public IP", result)
+
+    def test_final_response_url_is_validated_even_if_transport_returns_it(self):
+        from unittest.mock import patch
+        from email.message import Message
+        import socket
+
+        public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        class FakeResponse:
+            def __init__(self):
+                self.headers = Message()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _size=-1):
+                return b"unexpected private response"
+
+            def geturl(self):
+                return "http://127.0.0.1/internal"
+
+        class FakeOpener:
+            def open(self, _request, timeout):
+                return FakeResponse()
+
+        with patch("tools.web.socket.getaddrinfo", return_value=public), patch(
+            "tools.web.urllib.request.build_opener", return_value=FakeOpener(),
+        ):
+            result = self.tool.fetch({"url": "https://public.example/start"})
+
+        self.assertTrue(result.startswith("WEB_FETCH_ERROR:"), result)
+        self.assertIn("non-public IP", result)
+
+    def test_response_size_limit_stops_oversized_pages(self):
+        from unittest.mock import patch
+        from email.message import Message
+        import socket
+
+        public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        class FakeResponse:
+            def __init__(self):
+                self.headers = Message()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+                self.read_size = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, size=-1):
+                self.read_size = size
+                return b"x" * size
+
+            def geturl(self):
+                return "https://public.example/start"
+
+        response = FakeResponse()
+
+        class FakeOpener:
+            def open(self, _request, timeout):
+                return response
+
+        with patch("tools.web.socket.getaddrinfo", return_value=public), patch(
+            "tools.web.urllib.request.build_opener", return_value=FakeOpener(),
+        ):
+            result = self.tool.fetch({"url": "https://public.example/start"})
+
+        self.assertEqual(response.read_size, 1_000_001)
+        self.assertIn("exceeds the 1 MB response limit", result)
+

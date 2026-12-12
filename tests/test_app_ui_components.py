@@ -1,0 +1,405 @@
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QTabBar, QTabWidget, QToolButton
+from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QTextOption
+from unittest import mock
+import json
+
+from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
+
+
+class AppUIComponentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_failed_capability_probe_is_not_cached(self):
+        from types import SimpleNamespace
+
+        core = object()
+        window = SimpleNamespace(
+            core=object(),
+            _model_capability_cache={("OllamaBrain", "model-a", ""): {"supports_thinking": True}},
+            _model_capability_key=lambda _core: ("OllamaBrain", "model-a", ""),
+        )
+        NovaWindow._on_model_capabilities_ready(
+            window, core, {"probe_error": "temporary probe failure"}
+        )
+        self.assertNotIn(
+            ("OllamaBrain", "model-a", ""), window._model_capability_cache
+        )
+
+    def test_model_settings_dialog_has_navigable_categories(self):
+        dialog = ModelSettingsDialog(
+            {"provider": "local", "remote_models": "[]", "effort": "medium"},
+            [],
+        )
+        tabs = dialog.findChild(QTabWidget, "settingsTabs")
+        self.assertIsNotNone(tabs)
+        self.assertEqual(
+            [tabs.tabText(index) for index in range(tabs.count())],
+            ["Models", "Context", "Instructions", "Profile", "Appearance"],
+        )
+        self.assertEqual(dialog.font_slider.minimum(), 15)
+        self.assertEqual(dialog.font_slider.maximum(), 24)
+        self.assertEqual(dialog.font_slider.value(), 18)
+        dialog.close()
+        dialog.deleteLater()
+
+    def test_remote_model_catalog_is_loaded_without_exposing_api_key(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps({"data": [{"id": "model-z"}, {"id": "model-a"}]}).encode()
+
+        worker = RemoteModelDiscoveryWorker([{
+            "id": "profile-1",
+            "provider": "openai",
+            "base_url": "https://provider.example/v1",
+            "api_key": "secret-token",
+        }])
+        catalogs = []
+        worker.catalogs_ready.connect(catalogs.append)
+        with mock.patch("urllib.request.urlopen", return_value=FakeResponse()) as urlopen:
+            worker.run()
+        self.assertEqual(catalogs, [{"profile-1": ["model-a", "model-z"]}])
+        self.assertNotIn("secret-token", str(urlopen.call_args))
+
+    def test_markdown_label_wraps_text_and_reflows_on_resize(self):
+        label = MarkdownLabel("<p>A longer sentence that should wrap at normal word boundaries.</p>")
+        self.assertEqual(
+            label.document().defaultTextOption().wrapMode(),
+            QTextOption.WrapAtWordBoundaryOrAnywhere,
+        )
+        label.resize(320, 100)
+        label.update_height()
+        wide_height = label.height()
+        label.resize(160, 100)
+        label.update_height()
+        self.assertGreaterEqual(label.height(), wide_height)
+        label.deleteLater()
+
+    def test_markdown_label_keeps_full_document_height_after_parent_resize(self):
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        content = "<p>" + ("A long response paragraph with wrapping text. " * 35) + "</p>"
+        label = MarkdownLabel(content)
+        layout.addWidget(label)
+        host.resize(360, 260)
+        host.show()
+        for _ in range(4):
+            self.app.processEvents()
+        narrow_height = label.height()
+        document_height = label.document().documentLayout().documentSize().height()
+        self.assertGreaterEqual(narrow_height + 1, document_height)
+
+        host.resize(720, 260)
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertLess(label.height(), narrow_height)
+        self.assertGreaterEqual(
+            label.height() + 1,
+            label.document().documentLayout().documentSize().height(),
+        )
+        host.close()
+        host.deleteLater()
+
+    def test_activity_timeline_tracks_tool_lifecycle_in_order(self):
+        timeline = ActivityTimelineWidget()
+        timeline.add_phase("Thinking", event_id="thinking-1")
+        timeline.add_event({
+            "kind": "tool", "id": "search-1", "label": "Searching CurseForge",
+            "detail": "minecraft shaders", "state": "running",
+        })
+        timeline.add_event({
+            "kind": "tool", "id": "search-1", "label": "Searching CurseForge",
+            "detail": "minecraft shaders", "state": "completed",
+        })
+        timeline.add_phase("Writing response", event_id="writing-1")
+        timeline.finish()
+
+        self.assertEqual(
+            [(entry["label"], entry["state"]) for entry in timeline._entries],
+            [
+                ("Thinking", "completed"),
+                ("Searching CurseForge", "completed"),
+                ("Writing response", "completed"),
+            ],
+        )
+        self.assertEqual(timeline._state.text(), "COMPLETED")
+        timeline.deleteLater()
+
+    def test_effort_slider_animation_property_is_registered(self):
+        slider = EffortSlider()
+        slider.setRange(0, 5)
+        slider.setValue(3)
+        slider.show()
+        self.app.processEvents()
+        self.assertGreaterEqual(slider.visualValue, 0.0)
+        self.assertTrue(slider.hasTracking())
+        slider.hide()
+        slider.deleteLater()
+
+    def test_effort_selector_uses_only_the_active_models_levels(self):
+        selector = EffortSelector(levels=("low", "medium", "xhigh"))
+        self.assertEqual(selector.value(), "low")
+        selector._slider.setValue(2)
+        self.assertEqual(selector.value(), "xhigh")
+        selector.set_levels(("none", "high"), selected="high")
+        self.assertEqual(selector.value(), "high")
+        self.assertEqual(selector._levels, ["none", "high"])
+        selector.deleteLater()
+
+    def test_agent_tabs_keep_independent_core_and_chat_sessions(self):
+        class Memory:
+            def __init__(self):
+                self.messages = []
+                self.limit = 24
+
+        class Brain:
+            model = "fake-local-model"
+
+        class FakeCore:
+            def __init__(self):
+                self.brain = Brain()
+                self.short_memory = Memory()
+                self.execution_state = {}
+                self.access = {"pc": True, "web": False}
+                self.effort = "medium"
+
+            def set_access(self, **access):
+                self.access = dict(access)
+
+            def get_access(self):
+                return dict(self.access)
+
+            def set_effort(self, value):
+                self.effort = value
+
+            def set_thinking_enabled(self, _enabled):
+                pass
+
+            def ask(self, _message):
+                return "ok"
+
+        class FakeStore:
+            def __init__(self):
+                self.chats = [{"id": "chat-1", "title": "First chat"}]
+                self.messages = {"chat-1": []}
+
+            def list_chats(self):
+                return list(self.chats)
+
+            def create_chat(self):
+                chat_id = f"chat-{len(self.chats) + 1}"
+                self.chats.append({"id": chat_id, "title": f"Chat {len(self.chats) + 1}"})
+                return chat_id
+
+            def get_messages(self, chat_id):
+                return list(self.messages.get(chat_id, []))
+
+        settings = {
+            "provider": "local",
+            "effort": "medium",
+            "remote_models": "[]",
+            "assistant_font_size": "18",
+        }
+        with (
+            mock.patch("App.load_settings", return_value=settings),
+            mock.patch("App.apply_to_environment"),
+            mock.patch("App.NovaCore", FakeCore),
+            mock.patch("App.ChatStore", FakeStore),
+            mock.patch("App.load_nova_logo", return_value=QPixmap()),
+            mock.patch.object(NovaWindow, "_start_model_discovery"),
+        ):
+            window = NovaWindow()
+            first_core = window.core
+            first_chat = window.current_chat_id
+            self.assertEqual(window.agent_tabs.count(), 1)
+
+            # Seed the original conversation with real message state. A fresh
+            # agent tab must not inherit its context or the visible meter value.
+            persisted_message = {"role": "user", "content": "x" * 6000}
+            window.chat_store.messages["chat-1"] = [persisted_message]
+            first_core.short_memory.messages = [persisted_message]
+            window._refresh_context_meter()
+            self.assertGreater(window.context_meter._used, 0)
+
+            window._new_agent_tab()
+            self.assertEqual(window.agent_tabs.count(), 2)
+            self.assertEqual(window.context_meter._used, 0)
+            self.assertIsNot(window.core, first_core)
+            second_core = window.core
+            second_chat = window.current_chat_id
+            self.assertIsNone(second_chat)
+            self.assertEqual(len(window.chat_store.chats), 1)
+            window.agent_tabs.setCurrentIndex(0)
+            self.assertIs(window.core, first_core)
+            self.assertEqual(window.current_chat_id, first_chat)
+            self.assertGreater(window.context_meter._used, 0)
+            window.agent_tabs.setCurrentIndex(1)
+            self.assertIs(window.core, second_core)
+            self.assertEqual(window.current_chat_id, second_chat)
+            self.assertEqual(window.context_meter._used, 0)
+
+            # New Chat is a real Core reset, not only a meter reset.
+            window._new_chat()
+            self.assertEqual(window.context_meter._used, 0)
+            self.assertEqual(window.core.short_memory.messages, [])
+            self.assertIsNone(window.current_chat_id)
+
+            # The visible close button is inset inside a wrapper rather than
+            # being placed directly against QTabBar's right edge.
+            close_container = window.agent_tab_bar.tabButton(1, QTabBar.RightSide)
+            self.assertIsNotNone(close_container)
+            self.assertEqual(close_container.objectName(), "agentTabCloseContainer")
+            self.assertEqual(close_container.width(), 28)
+            close_layout = close_container.layout()
+            self.assertIsNotNone(close_layout)
+            self.assertEqual(close_layout.contentsMargins().right(), 8)
+            close_button = close_container.findChild(QToolButton, "agentTabCloseButton")
+            self.assertIsNotNone(close_button)
+
+            # Exercise the actual Qt signal/slot path, not the private close
+            # method directly, and verify the tab/session are removed together.
+            close_button.click()
+            self.app.processEvents()
+            self.assertEqual(window.agent_tabs.count(), 1)
+            self.assertEqual(len(window._agent_sessions), 1)
+            window.close()
+
+    def test_agent_worker_uses_model_to_generate_new_chat_title(self):
+        class FakeBrain:
+            def __init__(self):
+                self.prompt = ""
+
+            def generate(self, prompt, system_prompt=None):
+                self.prompt = prompt
+                return "  Nova Project Planning  "
+
+        class FakeCore:
+            def __init__(self):
+                self.brain = FakeBrain()
+                self.cancel_event = None
+                self.status_callback = None
+
+            def ask(self, _message):
+                return "The answer"
+
+        core = FakeCore()
+        worker = AgentWorker(core, "Help me plan Nova", generate_title=True, chat_id="chat-new")
+        titles = []
+        completed = []
+        worker.title_generated.connect(lambda chat_id, title: titles.append((chat_id, title)))
+        worker.completed.connect(completed.append)
+        worker.run()
+
+        self.assertEqual(completed, ["The answer"])
+        self.assertEqual(titles, [("chat-new", "Nova Project Planning")])
+        self.assertIn("Return only the title", core.brain.prompt)
+
+    def test_agent_worker_coalesces_stream_deltas_before_qt_delivery(self):
+        worker = AgentWorker(object(), "test")
+        received = []
+        worker.status.connect(received.append)
+        worker._last_delta_flush = __import__("time").monotonic()
+        for token in ("one", " ", "two", " ", "three"):
+            worker._queue_status("MODEL_ANSWER_DELTA:" + token)
+        self.assertEqual(received, [])
+        worker._flush_deltas()
+        self.assertEqual(received, ["MODEL_ANSWER_DELTA:one two three"])
+
+    def test_task_plan_panel_marks_only_completed_steps(self):
+        panel = TaskPlanWidget()
+        panel.set_plan({
+            "steps": [
+                {"description": "Read the source", "status": "completed"},
+                {"description": "Review the tests", "status": "running"},
+                {"description": "Update the implementation", "status": "pending"},
+            ]
+        })
+        self.assertEqual(panel._progress.text(), "1 / 3 completed")
+        self.assertEqual(panel._steps.count(), 3)
+        panel.deleteLater()
+
+    def test_task_plan_shows_a_checkbox_for_every_task(self):
+        panel = TaskPlanWidget()
+        panel.set_plan({
+            "steps": [
+                {"description": "Done task", "status": "completed"},
+                {"description": "Active task", "status": "in_progress"},
+                {"description": "Waiting task", "status": "pending"},
+                {"description": "Broken task", "status": "failed"},
+            ]
+        })
+        labels = [panel._steps.itemAt(i).widget().text() for i in range(panel._steps.count())]
+        self.assertEqual(labels, [
+            "\u2611  Done task",
+            "\u25c9  Active task",
+            "\u2610  Waiting task",
+            "\u2612  Broken task",
+        ])
+        panel.deleteLater()
+
+    def test_task_plan_shows_up_to_ten_steps_before_collapsing(self):
+        panel = TaskPlanWidget()
+        panel.set_plan({"steps": [{"description": f"Step {i}", "status": "pending"} for i in range(12)]})
+        self.assertEqual(panel._steps.count(), 11)  # 10 steps + "+ 2 more steps"
+        self.assertEqual(panel._progress.text(), "0 / 12 completed")
+        panel.deleteLater()
+
+
+    def test_code_block_has_copy_control_and_readable_editor(self):
+        block = CodeBlock("print('nova')", "python")
+        editor = block.findChild(__import__("PySide6.QtWidgets", fromlist=["QPlainTextEdit"]).QPlainTextEdit, "codeBlockEditor")
+        copy = block.findChild(QToolButton, "copyCodeButton")
+        self.assertIsNotNone(editor)
+        self.assertIsNotNone(copy)
+        self.assertEqual(editor.toPlainText(), "print('nova')")
+        self.assertGreaterEqual(editor.font().pointSize(), 11)
+        block.deleteLater()
+
+    def test_settings_open_as_a_main_workspace_tab_not_a_modal_window(self):
+        class Memory:
+            messages = []
+            limit = 24
+        class Brain:
+            model = "fake-model"
+        class Core:
+            def __init__(self):
+                self.brain = Brain(); self.short_memory = Memory(); self.execution_state = {}
+            def set_access(self, **_kwargs): pass
+            def get_access(self): return {"pc": True, "web": True}
+            def set_effort(self, _name): pass
+            def set_thinking_enabled(self, _value): pass
+        class Store:
+            def list_chats(self): return []
+            def get_messages(self, _chat): return []
+            def create_chat(self): return "chat-test"
+        settings = {"provider":"local", "effort":"medium", "remote_models":"[]", "assistant_font_size":"18"}
+        with (mock.patch("App.load_settings", return_value=settings),
+              mock.patch("App.apply_to_environment"), mock.patch("App.NovaCore", Core),
+              mock.patch("App.ChatStore", Store), mock.patch("App.load_nova_logo", return_value=QPixmap()),
+              mock.patch.object(NovaWindow, "_start_model_discovery")):
+            window = NovaWindow()
+            window._open_model_settings()
+            self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Settings")
+            self.assertIs(window.main_content_stack.currentWidget(), window.settings_page)
+            self.assertFalse(window.settings_page.isModal())
+            self.assertFalse(window.settings_page.isWindow())
+            window._close_model_settings()
+            self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Workspace")
+            window.close(); window.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()

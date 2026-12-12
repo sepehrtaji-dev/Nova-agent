@@ -6,10 +6,47 @@ Install: python -m pip install -r requirements-noviqx.txt
 import json
 from mcp.server.fastmcp import FastMCP
 
-from integrations.noviqx.github_api import NoviqXGitHub
+from integrations.noviqx.github_api import NoviqXGitHub, NOVIQX_AGENT_OPERATIONS
 
 mcp = FastMCP("NoviqX GitHub")
 github = NoviqXGitHub()
+
+
+@mcp.tool()
+def github_agent_operation(operation: str, arguments: dict) -> str:
+    """Run one named, allowlisted GitHub agent operation; arbitrary URLs are not accepted."""
+    if operation not in NOVIQX_AGENT_OPERATIONS:
+        raise ValueError("Unsupported NoviqX GitHub operation.")
+    return json.dumps(
+        github.execute_agent_operation(operation, arguments),
+        ensure_ascii=False,
+    )
+
+
+@mcp.tool()
+def github_create_file(repo: str, path: str, content: str,
+                       message: str, branch: str) -> str:
+    """Create a new repository file; refuses to overwrite an existing file."""
+    return json.dumps(
+        github.create_file(repo, path, content, message, branch),
+        ensure_ascii=False,
+    )
+
+
+@mcp.tool()
+def github_delete_file(repo: str, path: str, message: str,
+                       branch: str, expected_sha: str) -> str:
+    """Delete a file only when its current blob SHA matches expected_sha."""
+    return json.dumps(
+        github.delete_file(repo, path, message, branch, expected_sha),
+        ensure_ascii=False,
+    )
+
+
+@mcp.tool()
+def get_me() -> str:
+    """Return the NoviqX GitHub App identity and installation account."""
+    return json.dumps(github.get_me(), ensure_ascii=False)
 
 
 @mcp.tool()

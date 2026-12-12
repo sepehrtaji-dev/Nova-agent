@@ -12,6 +12,7 @@ on the model's memory of a list it saw once.
 from __future__ import annotations
 
 import inspect
+import re
 
 
 def _field(metadata, key, default=None):
@@ -46,7 +47,7 @@ def _schema_summary(metadata):
     return ", ".join(parts)
 
 
-def tool_entries(core):
+def tool_entries(core, allowed_tools=None):
     """Live tool records for the current core instance, sorted by name."""
     registry = getattr(getattr(core, "tools", None), "tools", None)
     if not isinstance(registry, dict):
@@ -55,8 +56,11 @@ def tool_entries(core):
     access = getattr(core, "access", None)
     access = access if isinstance(access, dict) else {}
 
+    allowed_set = set(allowed_tools) if allowed_tools is not None else None
     entries = []
     for name, raw in sorted(registry.items(), key=lambda item: str(item[0])):
+        if allowed_set is not None and name not in allowed_set:
+            continue
         metadata = raw if isinstance(raw, dict) else {}
         capability = _field(metadata, "capability")
         # A tool is usable only when its capability is switched on. A tool with
@@ -85,11 +89,11 @@ def _returns_summary(metadata):
     return first if first.lower().startswith(("input", "returns", "output")) else ""
 
 
-def render_tools(core, include_disabled=True):
+def render_tools(core, include_disabled=True, allowed_tools=None):
     """Registry-derived tool listing for prompts. Never hardcodes tool names."""
-    entries = tool_entries(core)
+    entries = tool_entries(core, allowed_tools=allowed_tools)
     if not entries:
-        return "No tools are registered in this instance."
+        return "No tools are registered or available for this request."
 
     enabled = [entry for entry in entries if entry["enabled"]]
     disabled = [entry for entry in entries if not entry["enabled"]]
@@ -121,11 +125,11 @@ def render_tools(core, include_disabled=True):
     return "\n".join(lines)
 
 
-def render_memory(core):
+def render_memory(core, allowed_tools=None):
     """Compact tool facts the model should carry into every turn."""
-    entries = tool_entries(core)
+    entries = tool_entries(core, allowed_tools=allowed_tools)
     if not entries:
-        return "No tools are registered."
+        return "No tools are available for this request."
 
     enabled_names = [entry["name"] for entry in entries if entry["enabled"]]
     disabled_names = [entry["name"] for entry in entries if not entry["enabled"]]
@@ -191,14 +195,114 @@ def render_platform():
     )
 
 
-def render_for_prompt(core):
+def render_for_prompt(core, allowed_tools=None):
     """Full tool awareness block for prompts: listing plus memory statement."""
     return (
-        render_tools(core)
+        render_tools(core, allowed_tools=allowed_tools)
         + "\n\n"
-        + render_memory(core)
+        + render_memory(core, allowed_tools=allowed_tools)
         + "\n\n"
         + render_workspace(core)
         + "\n\n"
         + render_platform()
     )
+
+
+def select_tools_for_request(core, message, allowed_tools):
+    """Expose the relevant GitHub tools without advertising unrelated writes.
+
+    All tools remain registered. This request-scoped view keeps small-model
+    context manageable and withholds high-impact actions unless requested.
+    """
+    allowed = set(allowed_tools or ())
+    github_names = {
+        name for name in allowed
+        if name == "get_me" or name.startswith("noviqx_github_")
+    }
+    text = " ".join(str(message or "").casefold().split())
+    github_request = bool(re.search(
+        r"\b(?:github|noviqx|repository|repositories|repo|pull request|pull requests|pr|issue|issues)\b",
+        text,
+    ))
+    if not github_request:
+        return allowed - github_names
+
+    selected = allowed - github_names
+    base = {
+        "get_repository", "search_repositories", "search_code", "list_branches", "get_branch",
+        "list_commits", "get_commit", "list_tags", "compare_commits", "get_tree",
+        "get_file", "update_file", "create_file", "create_branch",
+    }
+    selected |= {f"noviqx_github_{name}" for name in base} & github_names
+
+    if re.search(r"\b(?:account|connected|installation|identity|who am i|permissions)\b", text):
+        selected.add("get_me")
+
+    if re.search(r"\b(?:issue|issues|ticket|label|labels|milestone|assignee|comment)\b", text):
+        group = {"list_issues", "get_issue", "list_issue_comments", "list_labels", "list_milestones"}
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+        if re.search(r"\b(?:create|open|file|raise)\b[^.!?\n]{0,40}\b(?:issue|ticket)\b", text):
+            selected.add("noviqx_github_create_issue")
+        if re.search(r"\b(?:update|edit|close|reopen|assign|label)\b", text):
+            selected |= {
+                "noviqx_github_update_issue", "noviqx_github_add_issue_labels",
+                "noviqx_github_add_issue_assignees",
+            } & github_names
+        if re.search(r"\b(?:comment|reply|respond)\b", text):
+            selected.add("noviqx_github_create_issue_comment")
+        if re.search(r"\bcreate\b[^.!?\n]{0,40}\bmilestone\b", text):
+            selected.add("noviqx_github_create_milestone")
+
+    if re.search(r"\b(?:pull request|pull requests|\bpr\b|review|diff|merge)\b", text):
+        read_group = {
+            "get_pull_request", "list_pull_requests", "list_pull_request_files",
+            "list_pull_request_commits", "list_pull_request_reviews",
+            "list_pull_request_review_comments",
+        }
+        selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
+        if re.search(r"\b(?:create|open|draft)\b[^.!?\n]{0,40}\b(?:pull request|pr)\b", text):
+            selected.add("noviqx_github_create_pull_request")
+        if re.search(r"\b(?:update|edit|retarget)\b[^.!?\n]{0,40}\b(?:pull request|pr)\b", text):
+            selected.add("noviqx_github_update_pull_request")
+        if re.search(r"\b(?:submit review|approve|request changes|comment on (?:the )?(?:pull request|pr))\b", text):
+            selected |= {
+                "noviqx_github_submit_pull_request_review",
+                "noviqx_github_create_pull_request_review_comment",
+            } & github_names
+        if re.search(r"\bmerge\b[^.!?\n]{0,30}\b(?:pull request|pr)\b|\bmerge\b", text):
+            selected.add("noviqx_github_merge_pull_request")
+
+    if re.search(r"\b(?:actions|workflow|workflows|ci|pipeline|build|job|jobs|rerun|dispatch|cancel)\b", text):
+        read_group = {
+            "list_workflow_runs", "list_workflows", "get_workflow",
+            "get_workflow_run", "list_workflow_jobs", "list_workflow_run_artifacts",
+            "list_check_runs_for_ref", "list_commit_statuses", "get_commit_combined_status",
+        }
+        selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
+        if re.search(r"\brerun\b", text):
+            selected.add("noviqx_github_rerun_workflow")
+        if re.search(r"\bcancel\b[^.!?\n]{0,40}\b(?:workflow|run|job)\b", text):
+            selected.add("noviqx_github_cancel_workflow_run")
+        if re.search(r"\bdispatch\b", text):
+            selected.add("noviqx_github_dispatch_workflow")
+
+    if re.search(r"\b(?:release|releases|publish|version tag)\b", text):
+        selected |= {
+            "noviqx_github_list_releases", "noviqx_github_get_latest_release",
+        } & github_names
+        if re.search(r"\b(?:create|publish)\b[^.!?\n]{0,40}\brelease\b", text):
+            selected.add("noviqx_github_create_release")
+
+    if re.search(r"\b(?:security|vulnerabilit|dependabot|secret scanning|code scanning)\b", text):
+        group = {
+            "list_dependabot_alerts", "list_code_scanning_alerts",
+            "list_secret_scanning_alerts",
+        }
+        selected |= {f"noviqx_github_{name}" for name in group} & github_names
+
+    if re.search(r"\b(?:collaborator|collaborators|team members|access permissions)\b", text):
+        selected.add("noviqx_github_list_repository_collaborators")
+
+    if re.search(r"\bdelete\b[^.!?\n]{0,40}\bfile\b", text):
+        selected.add("noviqx_github_delete_file")
+    return selected

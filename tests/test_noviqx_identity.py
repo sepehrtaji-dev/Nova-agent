@@ -21,6 +21,10 @@ class NoviqXCoreIdentityTests(unittest.TestCase):
                 "description": "Update remote GitHub files.",
                 "capability": "git",
             },
+            "get_me": {
+                "description": "Read the connected GitHub App installation account.",
+                "capability": "git",
+            },
         })
         core.access = {"web": True, "git": git_enabled, "pc": True}
         return core
@@ -48,9 +52,33 @@ class NoviqXCoreIdentityTests(unittest.TestCase):
         self.assertIn("noviqx[bot]", prompt)
         self.assertIn("noviqx_github_get_file", prompt)
         self.assertIn("noviqx_github_update_file", prompt)
+        self.assertIn("get_me", prompt)
+        self.assertIn("installation account", prompt)
         self.assertIn("expected_sha", prompt)
         self.assertIn("separate service identity", prompt)
         self.assertIn("verifier confirms remote content and author identity", prompt)
+
+    def test_wizard_saved_settings_are_recognized_without_environment_variables(self):
+        core = self._core()
+        with tempfile.NamedTemporaryFile() as key_file:
+            stored = {
+                "app_id": "5667949",
+                "installation_id": "179860235",
+                "private_key_path": key_file.name,
+            }
+            with patch.dict(os.environ, {}, clear=True), patch(
+                "integrations.noviqx.settings.load_settings", return_value=stored,
+            ), patch(
+                "agent.capability_probe.describe_model",
+                return_value="Model: test-model.",
+            ), patch(
+                "agent.capability_probe.probe_model_details",
+                return_value={"model": "test-model", "parameter_size": None},
+            ), patch("agent.core.backend_kind", return_value="local"):
+                prompt = core._identity_system_prompt()
+
+        self.assertIn("NoviqX runtime status: configured_not_yet_verified", prompt)
+        self.assertIn("call the get_me tool", prompt)
 
     def test_system_prompt_does_not_claim_disabled_noviqx_is_usable(self):
         prompt = self._prompt(self._core(git_enabled=False))

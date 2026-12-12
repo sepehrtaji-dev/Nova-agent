@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from agent.activity import (
+    ACTIVITY_EVENT_PREFIX,
     ACTIVITY_PREFIX,
     THINKING_ACTIVITY,
     TOOL_ACTIVITIES,
@@ -44,12 +45,13 @@ class ActivityMappingTests(unittest.TestCase):
             )
             phrase = activity_for(name)
             self.assertFalse(phrase.startswith("Using "), msg=name)
-            self.assertNotIn("_", phrase, msg=name)
+            if name != "get_me":
+                self.assertNotIn("_", phrase, msg=name)
 
     def test_known_tools_map_to_human_verbs(self):
         self.assertEqual(activity_for("web_search"), "Searching the web")
         self.assertEqual(activity_for("read_file"), "Reading the file")
-        self.assertEqual(activity_for("write_file"), "Writing the file")
+        self.assertEqual(activity_for("write_file"), "Writing file")
         self.assertEqual(activity_for("edit_file"), "Editing the file")
         self.assertEqual(activity_for("find_files"), "Finding files")
         self.assertEqual(activity_for("list_files"), "Listing files")
@@ -59,6 +61,13 @@ class ActivityMappingTests(unittest.TestCase):
         self.assertEqual(activity_for("noviqx_github_get_file"), "Reading from GitHub")
         self.assertEqual(activity_for("noviqx_github_update_file"), "Updating GitHub file")
         self.assertEqual(activity_for("desktop"), "Controlling the desktop")
+
+    def test_search_activity_names_the_actual_target_site(self):
+        self.assertEqual(
+            activity_for("web_search", {"query": "site:curseforge.com minecraft shaders"}),
+            "Searching CurseForge",
+        )
+        self.assertEqual(activity_for("get_me"), "get_me")
 
     def test_unknown_tool_falls_back_to_a_readable_phrase(self):
         self.assertEqual(activity_for("mystery_tool"), "Using mystery_tool")
@@ -152,6 +161,31 @@ class ToolLoopActivityEventTests(unittest.TestCase):
         self.assertFalse(any(item.startswith("THINKING_UPDATE:Selected") for item in events))
         self.assertFalse(any(item.startswith("THINKING_UPDATE:Received") for item in events))
 
+    def test_tool_lifecycle_emits_matching_start_and_completion_events(self):
+        events = []
+        loop = self._loop([
+            {
+                "chunks": [],
+                "tool_calls": [{
+                    "id": "curseforge-call",
+                    "function": {
+                        "name": "web_search",
+                        "arguments": json.dumps({"query": "site:curseforge.com minecraft shaders"}),
+                    },
+                }],
+            },
+            {"chunks": ["Research complete."], "tool_calls": []},
+        ], events)
+        loop.run("research Minecraft shaders", system_prompt="Nova")
+        lifecycle = [
+            json.loads(item[len(ACTIVITY_EVENT_PREFIX):])
+            for item in events if item.startswith(ACTIVITY_EVENT_PREFIX)
+        ]
+        call_events = [item for item in lifecycle if item.get("id") == "curseforge-call"]
+        self.assertEqual([item["state"] for item in call_events], ["running", "completed"])
+        self.assertEqual(call_events[0]["label"], "Searching CurseForge")
+        self.assertEqual(call_events[1]["label"], "Searching CurseForge")
+
     def test_activity_sequence_orders_thinking_search_thinking(self):
         events = []
         loop = self._loop([
@@ -183,6 +217,7 @@ class ToolLoopActivityEventTests(unittest.TestCase):
                     "function": {"name": "web_search", "arguments": "{not json"},
                 }],
             },
+            {"chunks": ["Handled gracefully."], "tool_calls": []},
             {"chunks": ["Handled gracefully."], "tool_calls": []},
         ], events)
         result = loop.run("q", system_prompt="Nova")

@@ -208,6 +208,37 @@ class FakeVerifier:
 
 
 class CoreTests(unittest.TestCase):
+    def test_remote_brain_without_context_metadata_uses_hosted_default(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = SimpleNamespace(brain=object())
+        with mock.patch("agent.core.backend_kind", return_value="remote"):
+            self.assertEqual(core._effective_context_window_tokens(), 60000)
+
+    def test_local_brain_without_context_metadata_uses_nova_num_ctx(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = SimpleNamespace(brain=object())
+        with mock.patch("agent.core.backend_kind", return_value="local"):
+            with mock.patch.dict("os.environ", {"NOVA_NUM_CTX": "24576"}):
+                self.assertEqual(core._effective_context_window_tokens(), 24576)
+
+    def test_reported_context_window_takes_precedence_for_remote_brain(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = SimpleNamespace(
+            context_window_tokens=128000,
+            brain=object(),
+        )
+        with mock.patch("agent.core.backend_kind", return_value="remote"):
+            self.assertEqual(core._effective_context_window_tokens(), 128000)
+
     def test_tool_was_used_matches_execution_ledger_tuple(self):
         used_tools = {
             ("read_file", '{"path": "index.html"}', 0),
