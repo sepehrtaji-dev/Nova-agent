@@ -13,10 +13,19 @@ import re
 _VERB = r"(?:write|create|make|save|generate|produce|draft|export|put|store|output)"
 # A file noun must be (nearly) the object of the verb, otherwise "write a
 # python function that reads a file" would demand a file be written.
-_GAP = r"(?:[\w'\-./]+\s+){0,4}?"
-_FILE_OBJECT = re.compile(rf"\b{_VERB}\b\s+{_GAP}(?:files?|readme(?:\.md)?|read\s?me)\b")
+_FILE_EXTENSION = r"(?:md|txt|json|csv|html?|py|js|ts|ya?ml|toml|ini|cfg|log|c|cpp|h|java|rs|go|sh|docx?|pdf)"
+_FILE_OBJECT = re.compile(
+    rf"\b{_VERB}\b\s+(?:(?:me|the|a|an|new|updated|final)\s+){{0,2}}"
+    rf"(?:files?|readme(?:\.md)?|read\s?me)\b"
+)
+# A filename is a write target only when it is the direct object of the write
+# verb, or explicitly introduced as a destination/name. Do not treat a file
+# merely mentioned later in the sentence as the output path.
 _FILE_NAME = re.compile(
-    rf"\b{_VERB}\b\s+(?:[\w'\-./]+\s+){{0,6}}?[\w\-]+\.(?:md|txt|json|csv|html?|py|js|ts|ya?ml|toml|ini|cfg|log|c|cpp|h|java|rs|go|sh|docx?|pdf)\b"
+    rf"\b{_VERB}\b\s+(?:(?:the|a|an|my|me|new|updated|final|output|results)\s+){{0,2}}"
+    rf"([\w-]+\.{_FILE_EXTENSION})\b"
+    rf"|\b{_VERB}\b[^.!?\n]{{0,60}}?\b(?:to|as|into|named|called)\s+"
+    rf"([\w-]+\.{_FILE_EXTENSION})\b"
 )
 _NEGATED = re.compile(r"\b(?:don'?t|do not|without|never|no need to|not)\b[^.!?\n]{0,30}\b(?:write|create|save|make|generate)\b")
 _WEB = re.compile(
