@@ -42,7 +42,8 @@ def _cut(text, limit):
     text = str(text)
     if len(text) <= limit:
         return text
-    return text[:max(0, limit)].rstrip() + _SHORTENED
+    keep = max(0, int(limit) - len(_SHORTENED))
+    return text[:keep].rstrip() + _SHORTENED
 
 
 def _first_sentences(text, limit):
