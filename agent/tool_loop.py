@@ -14,7 +14,7 @@ from agent.activity import (
 from agent.cancellation import raise_if_cancelled
 from tools.task_plan import normalize_plan
 from agent.context_budget import (
-    OUTPUT_RESERVE_TOKENS, compact_definitions, estimate_tokens, fit_messages, message_tokens,
+    OUTPUT_RESERVE_TOKENS, compact_definitions, estimate_tokens, fit_messages, fit_prompt_components, message_tokens,
 )
 from agent.goals import (
     describe_unmet, goal_tools, infer_goals, record_goal_result, unmet_goals, waive_unavailable,
@@ -547,7 +547,9 @@ class ToolCallingLoop:
         budget = self._budget_tokens()
         fixed = estimate_tokens(system_prompt or "") + estimate_tokens(definitions)
         if fixed > budget * self.COMPACT_DEFINITIONS_SHARE:
-            definitions = compact_definitions(definitions)
+            system_prompt, definitions = fit_prompt_components(
+                system_prompt, definitions, budget_tokens=budget,
+            )
             fixed = estimate_tokens(system_prompt or "") + estimate_tokens(definitions)
         focus_tools = None
 
