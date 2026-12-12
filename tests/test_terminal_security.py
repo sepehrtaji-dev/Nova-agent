@@ -38,7 +38,9 @@ class TerminalSecurityTests(unittest.TestCase):
 
     def test_non_string_command_returns_validation_error_without_crashing(self):
         for input_data in (123, None, ["python", "--version"],
-                           {"command": 123}, {"command": None}):
+                           {"command": 123}, {"command": None},
+                           {"command": 123, "location": 42,
+                            "working_directory": 42}):
             with self.subTest(input_data=input_data):
                 result = self.tool.run(input_data)
                 self.assertEqual(
