@@ -246,5 +246,32 @@ class NoviqXAgentOperationTests(unittest.TestCase):
                 self.assertNotIn("get_me", selected)
 
 
+    def test_merge_tool_requires_explicit_affirmative_merge_intent(self):
+        allowed = {"noviqx_github_get_pull_request", "noviqx_github_merge_pull_request"}
+        negative_requests = (
+            "Don't merge.",
+            "Do not merge the pull request.",
+            "Never merge this PR.",
+            "Please don't merge PR #42; only inspect it.",
+            "I do not want you to merge it.",
+            "The word merge appears in this discussion.",
+        )
+        for message in negative_requests:
+            with self.subTest(message=message):
+                selected = select_tools_for_request(None, message, allowed)
+                self.assertNotIn("noviqx_github_merge_pull_request", selected)
+
+        positive_requests = (
+            "Merge the pull request.",
+            "Please merge PR #42.",
+            "Merge it.",
+            "Merge this PR after checking CI.",
+        )
+        for message in positive_requests:
+            with self.subTest(message=message):
+                selected = select_tools_for_request(None, message, allowed)
+                self.assertIn("noviqx_github_merge_pull_request", selected)
+
+
 if __name__ == "__main__":
     unittest.main()
