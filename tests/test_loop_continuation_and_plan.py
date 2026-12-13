@@ -270,8 +270,8 @@ class AutomaticPlanProgressTests(unittest.TestCase):
         from agent.tool_loop import ToolCallingLoop
         loop = ToolCallingLoop.__new__(ToolCallingLoop)
         loop._plan_steps = [
-            {"description": "Review the thread implementation", "status": "pending"},
-            {"description": "Inspect the digital configuration", "status": "pending"},
+            {"description": "Update the thread implementation", "status": "pending"},
+            {"description": "Update the digital configuration", "status": "pending"},
             {"description": "Read the configuration file", "status": "pending"},
             {"description": "Review the git history", "status": "pending"},
         ]
