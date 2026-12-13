@@ -59,7 +59,7 @@ RETRY_BASE_DELAY_SECONDS = 1.0
 
 # Ollama may recreate its runner when num_ctx changes between requests.
 # Use one canonical context size for ordinary chat and native tool turns.
-DEFAULT_TOOL_NUM_CTX = 8192
+DEFAULT_TOOL_NUM_CTX = 16384
 MIN_TOOL_NUM_CTX = 4096
 
 
