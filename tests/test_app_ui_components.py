@@ -72,6 +72,38 @@ class AppUIComponentTests(unittest.TestCase):
         self.assertEqual(catalogs, [{"profile-1": ["model-a", "model-z"]}])
         self.assertNotIn("secret-token", str(urlopen.call_args))
 
+    def test_markdown_label_blocks_local_and_active_content_links(self):
+        from PySide6.QtCore import QUrl
+
+        label = MarkdownLabel("<a href='file:///C:/Windows/System32/calc.exe'>open</a>")
+        self.assertFalse(label.openExternalLinks())
+        self.assertFalse(label.openLinks())
+        blocked = (
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,hello",
+            "qrc:/secret",
+            "../private.exe",
+            "https:///missing-host",
+            "https://user:password@example.com/path",
+        )
+        with mock.patch("App.QDesktopServices.openUrl") as open_url:
+            for href in blocked:
+                with self.subTest(href=href):
+                    self.assertFalse(label._open_safe_link(QUrl(href)))
+            open_url.assert_not_called()
+        label.deleteLater()
+
+    def test_markdown_label_opens_only_valid_http_and_https_links(self):
+        from PySide6.QtCore import QUrl
+
+        label = MarkdownLabel("<a href='https://example.com'>safe</a>")
+        with mock.patch("App.QDesktopServices.openUrl", return_value=True) as open_url:
+            self.assertTrue(label._open_safe_link(QUrl("https://example.com/docs?q=1")))
+            self.assertTrue(label._open_safe_link(QUrl("http://example.org/path")))
+        self.assertEqual(open_url.call_count, 2)
+        label.deleteLater()
+
     def test_markdown_label_wraps_text_and_reflows_on_resize(self):
         label = MarkdownLabel("<p>A longer sentence that should wrap at normal word boundaries.</p>")
         self.assertEqual(
