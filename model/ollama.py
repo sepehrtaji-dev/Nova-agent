@@ -530,14 +530,6 @@ class OllamaBrain:
                         if callable(on_thought_delta):
                             on_thought_delta(summary)
                             thought_emitted = True
-                    elif thought and callable(on_thought_delta):
-                        # Stream the model's thinking to the panel AS IT ARRIVES.
-                        # Holding it back and summarizing after the stream ended
-                        # ran a second blocking inference on every tool round,
-                        # which is the multi-second freeze, and it left the
-                        # panel empty until the round was already over.
-                        on_thought_delta(thought)
-                        thought_emitted = True
                     if token:
                         token = token if isinstance(token, str) else str(token)
                         content_parts.append(token)
@@ -578,8 +570,20 @@ class OllamaBrain:
                 )
                 time.sleep(wait)
         reasoning_summary = "".join(summary_parts)
-        if not reasoning_summary and thought_emitted:
-            reasoning_summary = "".join(thinking_parts)
+        if callable(on_thought_delta) and not thought_emitted and thinking_parts:
+            # Never expose Ollama's native private trace. Generate a concise,
+            # user-facing summary only after the provider stream has finished.
+            user_prompt = next(
+                (
+                    str(item.get("content") or "")
+                    for item in reversed(list(messages or []))
+                    if isinstance(item, dict) and item.get("role") == "user"
+                ),
+                "",
+            )
+            reasoning_summary = self._summarize_thinking(
+                user_prompt, "".join(thinking_parts), on_thought_delta,
+            )
         return {
             "content": "".join(content_parts),
             # Keep the native field for Ollama's next tool round; never stream it to the UI.
@@ -804,13 +808,6 @@ class OllamaBrain:
                         if callable(on_thought_delta):
                             on_thought_delta(summary)
                             thought_emitted = True
-                    elif thought and callable(on_thought_delta):
-                        # No labelled summary for this chunk — stream the raw
-                        # thinking live so the panel fills during the model's
-                        # thinking phase instead of freezing until a post-hoc
-                        # summary is generated at the end.
-                        on_thought_delta(thought)
-                        thought_emitted = True
                     if not token:
                         continue
                     if not isinstance(token, str):
@@ -852,6 +849,8 @@ class OllamaBrain:
                 time.sleep(wait)
 
         if callable(on_thought_delta) and not thought_emitted and thinking_parts:
+            # Keep raw native thinking private; publish only a high-level
+            # summary after the answer stream has completed.
             self._summarize_thinking(prompt, "".join(thinking_parts), on_thought_delta)
         return "".join(chunks)
 
