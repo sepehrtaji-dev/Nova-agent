@@ -693,7 +693,21 @@ class ToolCallingLoop:
                 assistant_message["thinking"] = thinking
             provider_content = response.get("provider_content")
             if isinstance(provider_content, list) and provider_content:
-                assistant_message["provider_content"] = provider_content
+                # Provider-native histories (notably Anthropic) can contain
+                # one tool_use block per returned call. Keep only blocks whose
+                # normalized calls will receive a tool result in this turn.
+                retained_call_ids = {
+                    str(call.get("id", "")) for call in normalized_calls
+                    if isinstance(call, dict)
+                }
+                assistant_message["provider_content"] = [
+                    block for block in provider_content
+                    if not (
+                        isinstance(block, dict)
+                        and block.get("type") == "tool_use"
+                        and str(block.get("id", "")) not in retained_call_ids
+                    )
+                ]
             messages.append(assistant_message)
 
             round_failures = []
