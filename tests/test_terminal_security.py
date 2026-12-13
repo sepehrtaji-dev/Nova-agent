@@ -179,6 +179,42 @@ class TerminalSecurityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.tool._get_cwd("projects", os.path.abspath(tempfile.gettempdir()))
 
+    def test_command_arguments_cannot_escape_workspace(self):
+        import os
+        import sys
+
+        outside = os.path.join(os.path.dirname(self.tool.projects_path), "outside.py")
+        commands = (
+            ['python', '../../outside.py'],
+            ['python', '-m', 'pytest', '../../outside'],
+            ['tool', '--config=../../outside/config.json'],
+            ['tool', '-I../../outside/include'],
+            ['tool', 'nested/../../../outside.txt'],
+        )
+        cwd = self.tool.projects_path
+        for args in commands:
+            with self.subTest(args=args):
+                result = self.tool._validate_argument_paths(args, cwd, "projects")
+                self.assertIsNotNone(result)
+                self.assertIn("must stay inside", result)
+
+    def test_command_arguments_may_reference_paths_inside_workspace(self):
+        import os
+
+        nested = os.path.join(self.tool.projects_path, "nested")
+        os.makedirs(nested, exist_ok=True)
+        for args in (
+            ["python", "script.py"],
+            ["tool", "--config=nested/config.json"],
+            ["tool", "-Inested/include"],
+        ):
+            with self.subTest(args=args):
+                self.assertIsNone(
+                    self.tool._validate_argument_paths(
+                        args, self.tool.projects_path, "projects"
+                    )
+                )
+
     def test_terminal_executes_program_from_project_subfolder(self):
         import os
         import shutil
