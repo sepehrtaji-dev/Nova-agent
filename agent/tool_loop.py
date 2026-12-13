@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import inspect
 
 from agent.activity import (
     THINKING_ACTIVITY, format_activity, format_activity_event, format_phase_event,
@@ -275,7 +276,15 @@ class ToolCallingLoop:
         self._status(format_activity(name))
         self._status(format_activity_event(name, "running", activity_id, prepared))
         try:
-            result = self.tools.execute(name, encoded, cancel_event=self.cancel_event)
+            execute = self.tools.execute
+            try:
+                execute_parameters = inspect.signature(execute).parameters
+            except (TypeError, ValueError):
+                execute_parameters = {}
+            if "cancel_event" in execute_parameters:
+                result = execute(name, encoded, cancel_event=self.cancel_event)
+            else:
+                result = execute(name, encoded)
         except Exception as exc:
             # Execution exceptions are failures, not tool output. Returning
             # ok=True here let downstream code mistake a thrown exception for
