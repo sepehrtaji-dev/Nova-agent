@@ -1735,6 +1735,7 @@ class NovaCore:
                 "parent_access": self.get_access(),
                 "parent_effort": getattr(self.brain, "effort", os.getenv("NOVA_EFFORT", "medium")),
                 "cancel_event": getattr(self, "cancel_event", None),
+                "approval_callback": getattr(self, "subagent_approval_callback", None),
             },
             on_result=record_result,
             on_answer_delta=lambda token: (self._check_cancelled(), self._status("MODEL_ANSWER_DELTA:" + str(token))),
