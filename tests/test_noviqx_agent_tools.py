@@ -129,7 +129,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
                         "get_workflow", {"repo": "owner/repo", "workflow_id": workflow_id}
                     )
 
-    def test_recursive_false_is_sent_as_literal_false(self):
+    def test_recursive_false_is_omitted_from_tree_query(self):
         calls = []
 
         def opener(request, timeout):
@@ -140,8 +140,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         client.execute_agent_operation(
             "get_tree", {"repo": "owner/repo", "tree_sha": "abc1234", "recursive": False}
         )
-        self.assertIn("recursive=false", calls[0].full_url)
-        self.assertNotIn("recursive=0", calls[0].full_url)
+        self.assertNotIn("recursive", calls[0].full_url)
 
     def test_state_enums_are_scoped_to_the_github_operation(self):
         client = NoviqXGitHub(auth=FakeAuth(), opener=lambda *_, **__: Response([]))
