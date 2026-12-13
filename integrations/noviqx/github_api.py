@@ -191,18 +191,34 @@ class NoviqXGitHub:
     def list_issues(self, repo, state="open", limit=10):
         if state not in {"open", "closed", "all"}:
             raise ValueError("state must be open, closed, or all.")
-        items = self.request(
-            "GET", f"/repos/{self._repo(repo)}/issues",
-            query={"state": state, "per_page": max(1, min(int(limit), 50))},
-        )
-        # GitHub's Issues API intentionally includes pull requests. Keep this
-        # method's contract issue-only so callers do not double-count PRs.
-        if not isinstance(items, list):
-            raise GitHubAPIError("GitHub returned an invalid issues collection.")
-        return [
-            item for item in items
-            if isinstance(item, dict) and "pull_request" not in item
-        ]
+        try:
+            requested = int(limit)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("limit must be a positive integer.") from exc
+        if isinstance(limit, bool) or requested < 1:
+            raise ValueError("limit must be a positive integer.")
+        requested = min(requested, 50)
+        per_page = 50
+        endpoint = f"/repos/{self._repo(repo)}/issues"
+        issues = []
+        page = 1
+        # The Issues endpoint includes pull requests. Continue paging after
+        # filtering so PR-heavy pages cannot hide real issues on later pages.
+        while len(issues) < requested:
+            items = self.request(
+                "GET", endpoint,
+                query={"state": state, "per_page": per_page, "page": page},
+            )
+            if not isinstance(items, list):
+                raise GitHubAPIError("GitHub returned an invalid issues collection.")
+            issues.extend(
+                item for item in items
+                if isinstance(item, dict) and "pull_request" not in item
+            )
+            if len(items) < per_page:
+                break
+            page += 1
+        return issues[:requested]
 
     def get_pull_request(self, repo, number):
         if int(number) < 1:
@@ -344,6 +360,17 @@ class NoviqXGitHub:
                 if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                     raise ValueError(f"{key} must be a positive integer.")
                 values[key] = str(value)
+            elif key == "workflow_id":
+                if isinstance(value, bool):
+                    raise ValueError("workflow_id must be a positive integer or non-empty workflow filename.")
+                if isinstance(value, int):
+                    if value < 1:
+                        raise ValueError("workflow_id must be a positive integer or non-empty workflow filename.")
+                    values[key] = str(value)
+                elif isinstance(value, str) and value.strip():
+                    values[key] = value.strip()
+                else:
+                    raise ValueError("workflow_id must be a positive integer or non-empty workflow filename.")
             elif key in {"limit", "page"}:
                 if isinstance(value, bool) or not isinstance(value, int):
                     raise ValueError(f"{key} must be an integer.")
@@ -380,7 +407,6 @@ class NoviqXGitHub:
                 values[key] = value
 
         enum_values = {
-            "state": {"open", "closed", "all", "merged", "draft", "dismissed", "fixed", "auto_dismissed", "resolved"},
             "direction": {"asc", "desc"},
             "merge_method": {"merge", "squash", "rebase"},
             "event": {"COMMENT", "APPROVE", "REQUEST_CHANGES"},
@@ -392,6 +418,29 @@ class NoviqXGitHub:
         for key, allowed_values in enum_values.items():
             if key in values and values[key] not in allowed_values:
                 raise ValueError(f"{key} must be one of: {', '.join(sorted(allowed_values))}.")
+
+        # The same field name has operation-specific accepted states in GitHub.
+        state_values = {
+            "list_milestones": {"open", "closed", "all"},
+            "create_milestone": {"open", "closed"},
+            "list_pull_requests": {"open", "closed", "all"},
+            "update_pull_request": {"open", "closed"},
+            "update_issue": {"open", "closed"},
+            "list_dependabot_alerts": {"open", "dismissed", "fixed", "auto_dismissed"},
+            "list_code_scanning_alerts": {"open", "dismissed", "fixed"},
+            "list_secret_scanning_alerts": {"open", "resolved"},
+        }
+        allowed_states = state_values.get(operation)
+        if "state" in values and allowed_states is not None and values["state"] not in allowed_states:
+            raise ValueError(
+                f"state for {operation} must be one of: {', '.join(sorted(allowed_states))}."
+            )
+        if operation == "update_issue" and "state_reason" in values:
+            allowed_reasons = {"completed", "not_planned", "reopened"}
+            if values["state_reason"] not in allowed_reasons:
+                raise ValueError(
+                    "state_reason must be one of: " + ", ".join(sorted(allowed_reasons)) + "."
+                )
 
         encoded = {}
         for key in spec.get("path_fields", ()):
@@ -411,7 +460,7 @@ class NoviqXGitHub:
             if argument in values:
                 query[parameter] = (
                     min(values[argument], 100) if argument == "limit"
-                    else ("1" if values[argument] else "0") if argument == "recursive"
+                    else str(values[argument]).lower() if argument == "recursive"
                     else values[argument]
                 )
         payload = {
@@ -424,10 +473,6 @@ class NoviqXGitHub:
             payload=payload or None,
             query=query or None,
         )
-        if operation == "list_issues":
-            if not isinstance(result, list):
-                raise GitHubAPIError("GitHub returned an invalid issues collection.")
-            return [item for item in result if isinstance(item, dict) and "pull_request" not in item]
         return result
 
     def create_file(self, repo, path, content, message, branch):
