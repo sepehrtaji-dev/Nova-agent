@@ -34,7 +34,7 @@ TOOL_ACTIVITIES = {
     "noviqx_github_create_pull_request": "Creating pull request",
     "noviqx_github_get_file": "Reading from GitHub",
     "noviqx_github_update_file": "Updating GitHub file",
-    "get_me": "get_me",
+    "get_me": "Reading GitHub App identity",
     "desktop": "Controlling the desktop",
     "spawn_subagent": "Delegating to a subagent",
     "update_plan": "Updating the task list",
@@ -115,7 +115,7 @@ def activity_for(name, arguments=None):
     if lowered == "write_file":
         return "Writing file"
     if lowered == "get_me":
-        return "get_me"
+        return "Reading GitHub App identity"
     if lowered.startswith("noviqx_github_"):
         action = lowered.removeprefix("noviqx_github_")
         labels = {
