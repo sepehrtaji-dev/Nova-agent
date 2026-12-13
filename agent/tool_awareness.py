@@ -233,11 +233,12 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         if isinstance(item, dict)
         and str(item.get("role", "")).lower() in {"user", "assistant"}
     ]
+    acknowledgement = " ".join(re.sub(r"[,!?]+", " ", text).split())
     current_is_ack = bool(re.fullmatch(
         r"(?:yes|yeah|yep|sure|okay|ok|go ahead|yes go ahead|yeah go ahead|"
         r"sure go ahead|proceed|do it|please do|yes please|continue|"
-        r"go on|sounds good)[.!\\s]*",
-        text,
+        r"go on|sounds good)",
+        acknowledgement,
     ))
     if not github_request and current_is_ack and len(recent) >= 2:
         previous_assistant = next(
