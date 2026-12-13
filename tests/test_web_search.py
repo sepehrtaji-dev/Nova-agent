@@ -252,7 +252,7 @@ class WebResultRelevanceTests(unittest.TestCase):
 
         result = self.tool.run({"query": "entity expansion test"})
 
-        self.assertIn("WEB_SEARCH_ERROR", result)
+        self.assertIn("Web search error:", result)
         self.assertNotIn("expanded-secret", result)
         self.assertEqual(urlopen.call_count, 3)
 
