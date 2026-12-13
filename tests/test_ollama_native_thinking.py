@@ -149,10 +149,41 @@ class OllamaNativeThinkingTests(unittest.TestCase):
                 on_thought_delta=thoughts.append, think=True,
             )
         self.assertIs(chat.call_args.kwargs["think"], True)
-        self.assertEqual(thoughts, [])
+        self.assertEqual(
+            thoughts,
+            ["Ollama is processing this request with its native thinking channel."],
+        )
+        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
         self.assertEqual(answers, ["Hi there!"])
         self.assertEqual(result, "Hi there!")
 
+
+    def test_tool_turn_raw_native_thinking_emits_only_safe_activity_status(self):
+        brain = OllamaBrain(model="gemma4:latest")
+        chunks = [
+            Chunk(Message(thinking="PRIVATE INTERNAL TRACE")),
+            Chunk(Message(content="Tool-ready answer.")),
+        ]
+        statuses = []
+        with (
+            patch("model.ollama.ollama.show", return_value={
+                "thinking": {"values": [False, True], "default": True},
+                "capabilities": ["completion", "thinking"],
+            }),
+            patch("model.ollama.ollama.chat", return_value=iter(chunks)),
+        ):
+            result = brain.generate_tool_turn_stream(
+                messages=[{"role": "user", "content": "inspect this"}],
+                tools=[],
+                on_thought_delta=statuses.append,
+            )
+        self.assertEqual(
+            statuses,
+            ["Ollama is processing this request with its native thinking channel."],
+        )
+        self.assertNotIn("PRIVATE INTERNAL TRACE", "".join(statuses))
+        self.assertEqual(result["thinking"], "PRIVATE INTERNAL TRACE")
+        self.assertEqual(result["content"], "Tool-ready answer.")
 
     def test_streams_native_thinking_separately_from_answer(self):
         brain = OllamaBrain(model="gemma4:latest")
