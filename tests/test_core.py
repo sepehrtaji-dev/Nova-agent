@@ -1490,7 +1490,7 @@ class CoreTests(unittest.TestCase):
         core.brain = ThinkingBrain()
         core.thinking_enabled = True
         events = []
-        core._status = events.append
+        core.status_callback = events.append
         core._check_cancelled = lambda: None
 
         with self.assertRaisesRegex(RuntimeError, "provider disconnected"):
