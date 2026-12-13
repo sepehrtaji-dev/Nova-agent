@@ -275,7 +275,7 @@ class ToolCallingLoop:
         self._status(format_activity(name))
         self._status(format_activity_event(name, "running", activity_id, prepared))
         try:
-            result = self.tools.execute(name, encoded)
+            result = self.tools.execute(name, encoded, cancel_event=self.cancel_event)
         except Exception as exc:
             # Execution exceptions are failures, not tool output. Returning
             # ok=True here let downstream code mistake a thrown exception for
