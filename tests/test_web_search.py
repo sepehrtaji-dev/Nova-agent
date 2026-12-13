@@ -234,6 +234,29 @@ class WebResultRelevanceTests(unittest.TestCase):
 
 
     @patch("urllib.request.urlopen")
+    def test_yahoo_rss_rejects_dtd_and_entity_expansion(self, urlopen):
+        malicious_feed = """<?xml version="1.0"?>
+        <!DOCTYPE rss [
+          <!ENTITY payload "expanded-secret">
+        ]>
+        <rss><channel><item>
+          <title>&payload;</title>
+          <link>https://attacker.example/</link>
+          <description>test</description>
+        </item></channel></rss>"""
+        urlopen.side_effect = [
+            FakeResponse("<html><body>no ddg results</body></html>"),
+            FakeResponse("<html><body>no bing results</body></html>"),
+            FakeResponse(malicious_feed),
+        ]
+
+        result = self.tool.run({"query": "entity expansion test"})
+
+        self.assertIn("WEB_SEARCH_ERROR", result)
+        self.assertNotIn("expanded-secret", result)
+        self.assertEqual(urlopen.call_count, 3)
+
+    @patch("urllib.request.urlopen")
     def test_search_uses_yahoo_rss_when_other_engines_return_nothing(self, urlopen):
         urlopen.side_effect = [
             FakeResponse("<html><body>no ddg results</body></html>"),
