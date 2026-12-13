@@ -105,7 +105,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         client.execute_agent_operation(
             "get_tree", {"repo": "owner/repo", "tree_sha": "abc1234", "recursive": True}
         )
-        self.assertIn("recursive=1", calls[0].full_url)
+        self.assertIn("recursive=true", calls[0].full_url)
 
     def test_workflow_id_accepts_numeric_ids_and_filename_slugs(self):
         calls = []
@@ -144,7 +144,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         self.assertNotIn("recursive=0", calls[0].full_url)
 
     def test_state_enums_are_scoped_to_the_github_operation(self):
-        client = NoviqXGitHub(auth=FakeAuth(), opener=lambda *_: Response([]))
+        client = NoviqXGitHub(auth=FakeAuth(), opener=lambda *_, **__: Response([]))
         invalid_cases = (
             ("list_pull_requests", {"repo": "owner/repo", "state": "fixed"}),
             ("list_dependabot_alerts", {"repo": "owner/repo", "state": "closed"}),
