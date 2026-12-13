@@ -1961,6 +1961,18 @@ class NovaWindow(QMainWindow):
         self._start_model_discovery()
         self._probe_model_capabilities()
 
+    def _show_shutdown_timeout(self, worker_name):
+        """Explain why closing is deferred while a background worker is alive."""
+        QMessageBox.information(
+            self,
+            "Nova is still stopping",
+            (
+                f"{worker_name} is taking longer than expected to stop. "
+                "Nova has kept the window open to avoid destroying a running "
+                "background thread. Wait for the operation to finish, then close Nova again."
+            ),
+        )
+
     def closeEvent(self, event):
         workers = list(getattr(self, "_active_workers", set()))
         for active_worker in workers:
@@ -1968,21 +1980,18 @@ class NovaWindow(QMainWindow):
                 active_worker.request_stop()
         for active_worker in workers:
             if active_worker.isRunning() and not active_worker.wait(1800):
-                QMessageBox.information(
-                    self,
-                    "Nova is stopping",
-                    "The current model or tool call is still shutting down. Wait a moment, then close Nova again.",
-                )
+                self._show_shutdown_timeout("The current model or tool operation")
                 event.ignore()
                 return
         discovery_workers = [
-            self._model_discovery_worker,
-            self._remote_model_discovery_worker,
-            *list(self._model_capability_workers),
+            ("Local model discovery", self._model_discovery_worker),
+            ("Remote model discovery", self._remote_model_discovery_worker),
+            *[("Model capability detection", worker) for worker in self._model_capability_workers],
         ]
-        for discovery_worker in discovery_workers:
+        for worker_name, discovery_worker in discovery_workers:
             if discovery_worker is not None and discovery_worker.isRunning():
                 if not discovery_worker.wait(4500):
+                    self._show_shutdown_timeout(worker_name)
                     event.ignore()
                     return
         super().closeEvent(event)
