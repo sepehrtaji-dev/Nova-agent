@@ -514,10 +514,10 @@ class ProviderSelectionTests(unittest.TestCase):
         self.assertEqual(result["content"], "The answer is 42.")
         self.assertIs(chat.call_args.kwargs["think"], True)
 
-    def test_ollama_native_tool_stream_routes_thinking_live_without_a_second_generation(self):
+    def test_ollama_native_tool_stream_summarizes_private_thinking_after_stream(self):
         chunks = [
-            {"message": {"thinking": "Reading the README first.", "content": ""}},
-            {"message": {"thinking": " Then summarizing it.", "content": ""}},
+            {"message": {"thinking": "PRIVATE TRACE A", "content": ""}},
+            {"message": {"thinking": "PRIVATE TRACE B", "content": ""}},
             {"message": {"thinking": "", "content": "", "tool_calls": [{
                 "function": {"name": "read_file", "arguments": {"path": "README.md"}}
             }]}},
@@ -525,22 +525,28 @@ class ProviderSelectionTests(unittest.TestCase):
         ]
         thoughts = []
 
+        def summarize(prompt, trace, on_summary):
+            self.assertEqual(prompt, "Read README")
+            self.assertEqual(trace, "PRIVATE TRACE APRIVATE TRACE B")
+            summary = "The next step is to inspect the README."
+            on_summary(summary)
+            return summary
+
         with mock.patch("model.ollama.ollama.show", return_value={
             "thinking": {"values": [True], "default": True},
         }), mock.patch("model.ollama.ollama.chat", return_value=iter(chunks)) as chat, \
-             mock.patch.object(OllamaBrain, "_summarize_thinking",
-                               side_effect=AssertionError("blocking summarizer ran")):
+             mock.patch.object(OllamaBrain, "_summarize_thinking", side_effect=summarize) as summarizer:
             brain = OllamaBrain(model="test-model")
             result = brain.generate_tool_turn_stream(
                 messages=[{"role": "user", "content": "Read README"}],
                 tools=[],
                 on_thought_delta=thoughts.append,
             )
-        # The panel fills as the thinking arrives, in order; no extra
-        # inference runs after the stream (that was the freeze).
-        self.assertEqual(thoughts, ["Reading the README first.", " Then summarizing it."])
-        self.assertEqual(result["thinking"], "Reading the README first. Then summarizing it.")
-        self.assertEqual(result["reasoning_summary"], "Reading the README first. Then summarizing it.")
+        summarizer.assert_called_once()
+        self.assertEqual(thoughts, ["The next step is to inspect the README."])
+        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
+        self.assertEqual(result["thinking"], "PRIVATE TRACE APRIVATE TRACE B")
+        self.assertEqual(result["reasoning_summary"], "The next step is to inspect the README.")
         self.assertEqual(result["content"], "I inspected the README.")
         self.assertEqual(result["tool_calls"][0]["function"]["name"], "read_file")
         self.assertEqual(chat.call_count, 1)
