@@ -791,6 +791,7 @@ class AgentWorker(QThread):
     the GUI event queue and QTextDocument layout work can fall behind generation.
     """
     status = Signal(str)
+    subagent_approval_requested = Signal(str, str, object)
     completed = Signal(str)
     title_generated = Signal(str, str)
     failed = Signal(str)
@@ -807,9 +808,46 @@ class AgentWorker(QThread):
         self._pending_deltas = []
         self._last_delta_flush = 0.0
         self._delta_interval = 1.0 / 30.0
+        self._approval_lock = threading.Lock()
+        self._pending_approvals = {}
 
     def request_stop(self):
         self.cancel_event.set()
+        with self._approval_lock:
+            pending = list(self._pending_approvals.values())
+        for request in pending:
+            request["response"] = {"approved": False, "capabilities": []}
+            request["event"].set()
+
+    def request_subagent_approval(self, task, capabilities):
+        """Pause the worker until the GUI explicitly approves or denies delegation."""
+        request_id = uuid.uuid4().hex
+        request = {"event": threading.Event(), "response": None}
+        with self._approval_lock:
+            self._pending_approvals[request_id] = request
+        self.subagent_approval_requested.emit(
+            request_id, str(task or "")[:1200], list(capabilities or [])
+        )
+        while not request["event"].wait(0.1):
+            if self.cancel_event.is_set():
+                request["response"] = {"approved": False, "capabilities": []}
+                request["event"].set()
+        with self._approval_lock:
+            self._pending_approvals.pop(request_id, None)
+        return request["response"] or {"approved": False, "capabilities": []}
+
+    def resolve_subagent_approval(self, request_id, approved, capabilities=None):
+        """Resolve one pending GUI approval request from the main thread."""
+        with self._approval_lock:
+            request = self._pending_approvals.get(str(request_id))
+            if request is None:
+                return False
+            request["response"] = {
+                "approved": bool(approved),
+                "capabilities": list(capabilities or []) if approved else [],
+            }
+            request["event"].set()
+            return True
 
     def _flush_deltas(self):
         pending, self._pending_deltas = self._pending_deltas, []
@@ -841,6 +879,7 @@ class AgentWorker(QThread):
     def run(self):
         self.core.cancel_event = self.cancel_event
         self.core.status_callback = self._queue_status
+        self.core.subagent_approval_callback = self.request_subagent_approval
         try:
             result = self.core.ask(self.message)
             self._flush_deltas()
@@ -883,6 +922,8 @@ class AgentWorker(QThread):
             if getattr(self.core, "cancel_event", None) is self.cancel_event:
                 self.core.cancel_event = None
                 self.core.status_callback = None
+            if getattr(self.core, "subagent_approval_callback", None) == self.request_subagent_approval:
+                self.core.subagent_approval_callback = None
 
 
 class StreamingMessageWidget(QFrame):
@@ -3206,6 +3247,10 @@ class NovaWindow(QMainWindow):
         )
         self._active_workers.add(self.worker)
         self.worker.status.connect(self._on_status)
+        self.worker.subagent_approval_requested.connect(
+            lambda request_id, task, capabilities, source=self.worker:
+                self._on_subagent_approval_requested(source, request_id, task, capabilities)
+        )
         self.worker.title_generated.connect(self._on_chat_title_generated)
         self.worker.completed.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
@@ -3224,6 +3269,32 @@ class NovaWindow(QMainWindow):
         self.send_button.setText("Stopping…")
         self.send_button.setToolTip("Waiting for the active operation to stop safely")
         self._set_activity("Stopping")
+
+    def _on_subagent_approval_requested(self, worker, request_id, task, capabilities):
+        """Show an explicit, default-deny approval dialog for child-agent access."""
+        capability_lines = "\\n".join(
+            f"• {name}" for name in sorted(set(capabilities or []))
+        ) or "• No capabilities (the child will be unable to use tools)"
+        message = (
+            "Nova wants to start a separate child agent for this task:\\n\\n"
+            f"{str(task or '')[:1200]}\\n\\n"
+            "If approved, the child receives only these capabilities:\\n"
+            f"{capability_lines}\\n\\n"
+            "Approve this delegation?"
+        )
+        choice = QMessageBox.question(
+            self,
+            "Approve subagent",
+            message,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        approved = choice == QMessageBox.Yes
+        worker.resolve_subagent_approval(
+            request_id,
+            approved,
+            capabilities if approved else [],
+        )
 
     def _on_status(self, message):
         message = str(message)
