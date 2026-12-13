@@ -591,7 +591,9 @@ class WebSearchTool:
                             response.close()
                         except Exception:
                             pass
-                    return
+                        return
+                    # opener.open() may still be establishing the connection;
+                    # keep watching so the response is closed as soon as it exists.
 
         watcher = None
         if cancel_event is not None:
