@@ -272,6 +272,46 @@ class NoviqXAgentOperationTests(unittest.TestCase):
                 }).isdisjoint(selected))
 
 
+    def test_prs_plural_exposes_pull_request_tools(self):
+        allowed = {
+            "noviqx_github_get_repository",
+            "noviqx_github_list_pull_requests",
+            "noviqx_github_get_pull_request",
+            "noviqx_github_merge_pull_request",
+        }
+        selected = select_tools_for_request(None, "List the open PRs in this repo.", allowed)
+        self.assertIn("noviqx_github_list_pull_requests", selected)
+        self.assertIn("noviqx_github_get_pull_request", selected)
+        self.assertNotIn("noviqx_github_merge_pull_request", selected)
+
+    def test_affirmative_ack_preserves_github_tools_after_confirmation_prompt(self):
+        allowed = {
+            "noviqx_github_get_repository",
+            "noviqx_github_list_pull_requests",
+            "noviqx_github_create_pull_request",
+        }
+        history = [
+            {"role": "user", "content": "Can you create a PR in this GitHub repo?"},
+            {"role": "assistant", "content": "I can create that pull request. Would you like me to go ahead?"},
+        ]
+        selected = select_tools_for_request(
+            None, "yes, go ahead", allowed, conversation_history=history
+        )
+        self.assertIn("noviqx_github_get_repository", selected)
+        self.assertIn("noviqx_github_create_pull_request", selected)
+
+    def test_ack_does_not_reactivate_completed_github_task(self):
+        allowed = {"noviqx_github_get_repository", "noviqx_github_create_pull_request"}
+        history = [
+            {"role": "user", "content": "Create a PR in this GitHub repo."},
+            {"role": "assistant", "content": "Done. The pull request was created successfully."},
+        ]
+        selected = select_tools_for_request(
+            None, "yes, go ahead", allowed, conversation_history=history
+        )
+        self.assertFalse(any(name.startswith("noviqx_github_") for name in selected))
+
+
     def test_request_scoping_never_grants_unallowed_github_tools(self):
         allowed = {"noviqx_github_get_repository"}
         requests = (
