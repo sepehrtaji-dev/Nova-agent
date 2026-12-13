@@ -287,11 +287,11 @@ def select_tools_for_request(core, message, allowed_tools):
                 text.rfind(".", 0, merge_match.start()),
                 text.rfind("!", 0, merge_match.start()),
                 text.rfind("?", 0, merge_match.start()),
-                text.rfind("\\n", 0, merge_match.start()),
+                text.rfind("\n", 0, merge_match.start()),
             ) + 1
             clause_prefix = text[clause_start:merge_match.start()]
             negated = re.search(
-                r"\b(?:don['’]t|do not|never|not|avoid|without|no)\\b",
+                r"\b(?:don['’]t|do not|never|not|avoid|without|no)\b",
                 clause_prefix,
             )
             if not negated:
