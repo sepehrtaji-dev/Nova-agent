@@ -57,18 +57,15 @@ RETRYABLE_STATUS_CODES = (500, 502, 503, 504)
 DEFAULT_RETRY_ATTEMPTS = 6
 RETRY_BASE_DELAY_SECONDS = 1.0
 
-# Native tool turns carry the tool definitions, the live registry and every
-# tool result, so they need a much larger window than a chat turn. Without an
-# explicit num_ctx Ollama silently falls back to its server default (often
-# 4096), truncates the OLDEST text of the prompt, and the model loses the
-# user's request as soon as a large tool result arrives.
-DEFAULT_TOOL_NUM_CTX = 16384
+# Ollama may recreate its runner when num_ctx changes between requests.
+# Use one canonical context size for ordinary chat and native tool turns.
+DEFAULT_TOOL_NUM_CTX = 8192
 MIN_TOOL_NUM_CTX = 4096
 
 
 def tool_turn_context_tokens():
-    """Context window (tokens) requested for native tool-calling turns."""
-    for name in ("NOVA_TOOL_NUM_CTX", "NOVA_NUM_CTX"):
+    """Return the shared context window used by every Ollama request."""
+    for name in ("NOVA_NUM_CTX", "NOVA_TOOL_NUM_CTX"):
         raw = os.getenv(name)
         if raw:
             try:
@@ -568,7 +565,7 @@ class OllamaBrain:
 
         base_options = {
             "temperature": 0.1,
-            "num_ctx": _env_int("NOVA_NUM_CTX", 8192, 2048),
+            "num_ctx": tool_turn_context_tokens(),
             "num_predict": _env_int("NOVA_NUM_PREDICT", 4096, 128),
             "repeat_penalty": 1.3,
             "repeat_last_n": 128,
@@ -708,7 +705,7 @@ class OllamaBrain:
 
         base_options = {
             "temperature": 0.1,
-            "num_ctx": env_int("NOVA_NUM_CTX", 8192, 2048),
+            "num_ctx": tool_turn_context_tokens(),
             "num_predict": env_int("NOVA_NUM_PREDICT", 4096, 128),
             "repeat_penalty": 1.3,
             "repeat_last_n": 128,
