@@ -1621,7 +1621,9 @@ class NovaCore:
     def _ask_with_native_tool_calls(self, message):
         """Use a model-driven tool/result loop when the backend supports it."""
         from agent.tool_awareness import render_for_prompt, select_tools_for_request
-        allowed = select_tools_for_request(self, message, self._allowed_tools())
+        session_allowed = set(self._allowed_tools())
+        # Request-scoped matching may only narrow session permissions, never widen them.
+        allowed = select_tools_for_request(self, message, session_allowed) & session_allowed
         state = getattr(self, "execution_state", None)
         if isinstance(state, dict):
             state["last_run_state"] = {
