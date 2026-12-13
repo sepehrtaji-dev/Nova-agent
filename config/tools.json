@@ -710,7 +710,7 @@
     },
     {
       "name": "spawn_subagent",
-      "description": "Delegate a self-contained subtask to an isolated child Nova agent. The child has the same model and no broader tool permissions than the parent, cannot spawn more children, and returns a structured completed/failed/cancelled result. Use this when parallel expertise or an independent investigation would help; if it fails, continue the parent task with other tools.",
+      "description": "Delegate a self-contained subtask to an isolated child Nova agent. Each invocation has independent cancellation and can run concurrently with other tabs. Before the child starts, Nova shows an approval dialog listing the parent capabilities; the user must approve, and the child receives only the approved capabilities. The child cannot spawn more children. If approval is denied, report that and continue without delegation.",
       "module": "tools.subagents",
       "class": "SubagentTool",
       "method": "run",
