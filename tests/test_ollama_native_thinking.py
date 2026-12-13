@@ -287,7 +287,11 @@ class OllamaNativeThinkingTests(unittest.TestCase):
                 think=True, on_thought_delta=thoughts.append,
             )
         self.assertEqual(chat.call_count, 1)
-        self.assertEqual(thoughts, [])
+        self.assertEqual(
+            thoughts,
+            ["Ollama is processing this request with its native thinking channel."],
+        )
+        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
         self.assertEqual(result["thinking"], "PRIVATE TRACE APRIVATE TRACE B")
         self.assertEqual(result["reasoning_summary"], "")
         self.assertEqual(len(result["tool_calls"]), 1)
