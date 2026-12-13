@@ -2341,6 +2341,10 @@ class NovaWindow(QMainWindow):
     def _apply_effort(self, name):
         from model.capabilities import supported_effort_levels
         levels = supported_effort_levels(self._model_capabilities)
+        name = str(name or "").casefold()
+        # NovaCode is an app-level preset; send the model-native high level.
+        if name == "novacode":
+            name = "high"
         if name not in levels:
             default = str(self._model_capabilities.get("default_effort") or "").casefold()
             name = default if default in levels else ("medium" if "medium" in levels else (levels[0] if levels else "off"))
@@ -2421,6 +2425,8 @@ class NovaWindow(QMainWindow):
                 pass
         levels = supported_effort_levels(capabilities)
         preferred = str(self._settings.get("effort") or self._effort).casefold()
+        if preferred == "novacode" and "high" in levels:
+            preferred = "high"
         default = str(capabilities.get("default_effort") or "").casefold()
         # Missing levels and failed probes mean "unknown", not "off". Keep
         # the user's persisted preference intact until a model advertises a
