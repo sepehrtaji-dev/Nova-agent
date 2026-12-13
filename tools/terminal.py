@@ -522,6 +522,8 @@ class TerminalTool:
 
             return "\n".join(output_parts)
 
+        except GenerationCancelled:
+            raise
         except Exception as e:
             return (
                 "Terminal error: "
