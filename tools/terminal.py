@@ -118,7 +118,7 @@ class TerminalTool:
                         "the selected workspace."
                     )
                 drive, _ = ntpath.splitdrive(candidate)
-                if drive and not os.path.splitdrive(candidate)[0]:
+                if drive:
                     return (
                         "Terminal error: command arguments must stay inside "
                         "the selected workspace."
