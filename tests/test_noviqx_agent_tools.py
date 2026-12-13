@@ -227,5 +227,24 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         self.assertIn("noviqx_github_delete_file", tools)
 
 
+    def test_request_scoping_never_grants_unallowed_github_tools(self):
+        allowed = {"noviqx_github_get_repository"}
+        requests = (
+            "Who am I on GitHub? Show my permissions.",
+            "Create an issue in this repository.",
+            "Create a pull request and merge it.",
+            "Dispatch the CI workflow.",
+            "Publish a release.",
+            "Delete this file from the repository.",
+            "List repository collaborators.",
+            "Rerun the failed workflow.",
+        )
+        for message in requests:
+            with self.subTest(message=message):
+                selected = select_tools_for_request(None, message, allowed)
+                self.assertLessEqual(selected, allowed)
+                self.assertNotIn("get_me", selected)
+
+
 if __name__ == "__main__":
     unittest.main()
