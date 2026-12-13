@@ -237,26 +237,33 @@ class NovaCore:
                 stream_kwargs["think"] = native_think_value
 
         try:
-            result = stream(prompt, on_answer, **stream_kwargs)
-        except TypeError as exc:
-            msg = str(exc)
-            if (
-                "system_prompt" not in msg
-                and "on_thought_delta" not in msg
-                and "think" not in msg
-            ):
-                raise
-            # A brain rejected one of the optional kwargs; retry with just
-            # system_prompt (or nothing) so the answer still streams.
-            thought_started = False
-            if "system_prompt" in msg:
-                result = stream(prompt, on_answer)
-            else:
-                result = stream(prompt, on_answer, system_prompt=system_prompt)
+            try:
+                result = stream(prompt, on_answer, **stream_kwargs)
+            except TypeError as exc:
+                msg = str(exc)
+                if (
+                    "system_prompt" not in msg
+                    and "on_thought_delta" not in msg
+                    and "think" not in msg
+                ):
+                    raise
+                # A brain rejected one of the optional kwargs; retry with just
+                # system_prompt (or nothing) so the answer still streams.
+                if thought_started:
+                    self._status("MODEL_THOUGHT_END")
+                    thought_started = False
+                if "system_prompt" in msg:
+                    result = stream(prompt, on_answer)
+                else:
+                    result = stream(prompt, on_answer, system_prompt=system_prompt)
+        finally:
+            # Always close the UI thinking phase, including cancellation and
+            # provider errors, so the panel cannot remain stuck indefinitely.
+            if thought_started:
+                self._status("MODEL_THOUGHT_END")
+                thought_started = False
 
         self._check_cancelled()
-        if thought_started:
-            self._status("MODEL_THOUGHT_END")
         return str(result or "".join(answer_parts)).strip()
 
     def _capability_context(self):
