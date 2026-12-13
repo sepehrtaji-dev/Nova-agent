@@ -738,6 +738,11 @@
             "type": "string",
             "description": "Generated from the parent's current effort setting.",
             "x-generated": true
+          },
+          "_context_token": {
+            "type": "string",
+            "description": "Generated per-invocation context handle; never supplied by the model.",
+            "x-generated": true
           }
         },
         "additionalProperties": false
