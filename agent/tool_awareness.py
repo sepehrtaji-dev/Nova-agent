@@ -243,11 +243,11 @@ def select_tools_for_request(core, message, allowed_tools):
     }
     selected |= {f"noviqx_github_{name}" for name in base} & github_names
 
-    if re.search(r"\\b(?:create|add|write|upload)\\b[^.!?\\n]{0,40}\\bfile\\b|\\bnew file\\b", text):
+    if re.search(r"\b(?:create|add|write|upload)\b[^.!?\n]{0,40}\bfile\b|\bnew file\b", text):
         add_if_allowed("noviqx_github_create_file")
-    if re.search(r"\\b(?:update|edit|modify|overwrite|replace)\\b[^.!?\\n]{0,40}\\bfile\\b", text):
+    if re.search(r"\b(?:update|edit|modify|overwrite|replace)\b[^.!?\n]{0,40}\bfile\b", text):
         add_if_allowed("noviqx_github_update_file")
-    if re.search(r"\\b(?:create|make|open)\\b[^.!?\\n]{0,40}\\bbranch\\b|\\bnew branch\\b", text):
+    if re.search(r"\b(?:create|make|open)\b[^.!?\n]{0,40}\bbranch\b|\bnew branch\b", text):
         add_if_allowed("noviqx_github_create_branch")
 
     if re.search(r"\b(?:account|connected|installation|identity|who am i|permissions)\b", text):
