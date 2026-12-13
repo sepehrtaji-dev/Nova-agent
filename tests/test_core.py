@@ -1500,7 +1500,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(events.count("MODEL_THOUGHT_END"), 1)
 
     def test_model_thought_end_is_emitted_when_stream_is_cancelled(self):
-        from agent.core import GenerationCancelled
+        from agent.cancellation import GenerationCancelled
 
         class ThinkingBrain:
             effort = "medium"
