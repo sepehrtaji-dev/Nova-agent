@@ -484,7 +484,7 @@ class ToolCallingLoop:
         return {
             "web_search": ("search", "research", "browse", "look up", "investigate"),
             "web_fetch": ("fetch", "open", "read", "inspect", "visit", "load"),
-            "read_file": ("read", "inspect", "review", "open", "load", "check"),
+            "read_file": ("read", "inspect", "open", "load", "check"),
             "write_file": ("write", "create", "save", "generate", "document", "readme", "export"),
             "edit_file": ("edit", "modify", "update", "fix", "implement", "change", "refactor"),
             "git": ("commit", "push", "branch", "git", "merge", "pull"),
