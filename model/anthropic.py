@@ -242,8 +242,6 @@ class AnthropicBrain:
         on_token=None, on_thought_delta=None, cancel_event=None,
     ):
         """Stream native Anthropic text, summaries, and tool-use deltas."""
-        from agent.cancellation import GenerationCancelled
-
         if not self.is_configured():
             raise RemoteBrainError(
                 "Anthropic provider is not configured. " + self.configuration_help()
@@ -353,7 +351,7 @@ class AnthropicBrain:
                         },
                     })
                 provider_content.append(block)
-            text_content = "\\n".join(
+            text_content = "\n".join(
                 str(block.get("text", "")) for block in provider_content
                 if block.get("type") == "text"
             ).strip()
