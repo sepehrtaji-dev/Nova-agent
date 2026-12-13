@@ -395,11 +395,14 @@ class AppUIComponentTests(unittest.TestCase):
         ])
         panel.deleteLater()
 
-    def test_task_plan_shows_up_to_ten_steps_before_collapsing(self):
+    def test_task_plan_displays_every_step_without_collapsing(self):
         panel = TaskPlanWidget()
-        panel.set_plan({"steps": [{"description": f"Step {i}", "status": "pending"} for i in range(12)]})
-        self.assertEqual(panel._steps.count(), 11)  # 10 steps + "+ 2 more steps"
-        self.assertEqual(panel._progress.text(), "0 / 12 completed")
+        panel.set_plan({"steps": [{"description": f"Step {i}", "status": "pending"} for i in range(25)]})
+        self.assertEqual(panel._steps.count(), 25)
+        labels = [panel._steps.itemAt(i).widget().text() for i in range(panel._steps.count())]
+        self.assertEqual(labels[0], "\u2610  Step 0")
+        self.assertEqual(labels[-1], "\u2610  Step 24")
+        self.assertEqual(panel._progress.text(), "0 / 25 completed")
         panel.deleteLater()
 
 
