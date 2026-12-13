@@ -5,6 +5,9 @@ import shlex
 import shutil
 import signal
 import ntpath
+import time
+
+from agent.cancellation import GenerationCancelled
 
 # Windows cmd.exe builtins: they exist only inside the shell, so shell=False
 # cannot run them. Listed so the tool can explain instead of failing obscurely.
@@ -333,7 +336,7 @@ class TerminalTool:
 
         return command.strip(), location.strip(), stdin_data, working_directory.strip()
 
-    def run(self, input_data):
+    def run(self, input_data, cancel_event=None):
         """Run one executable in a workspace-confined folder with bounded runtime."""
         command, location, stdin_data, working_directory = self._parse_input(input_data)
 
@@ -437,11 +440,26 @@ class TerminalTool:
                 popen_kwargs["stdin"] = subprocess.PIPE
 
             process = subprocess.Popen(cmd_args, **popen_kwargs)
+            deadline = time.monotonic() + 20.0
+            first_communicate = True
             try:
-                stdout, stderr = process.communicate(
-                    input=stdin_data, timeout=90
-                )
-            except subprocess.TimeoutExpired:
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise GenerationCancelled("Generation stopped by user.")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(cmd_args, 20)
+                    try:
+                        stdout, stderr = process.communicate(
+                            input=stdin_data if first_communicate else None,
+                            timeout=min(0.2, remaining),
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        first_communicate = False
+                        continue
+            except (subprocess.TimeoutExpired, GenerationCancelled):
+                cancelled = cancel_event is not None and cancel_event.is_set()
                 try:
                     if os.name != "nt":
                         os.killpg(os.getpgid(process.pid), signal.SIGKILL)
@@ -449,14 +467,15 @@ class TerminalTool:
                         process.kill()
                 except OSError:
                     pass
-                # Drain the pipes so the killed process group cannot block us.
                 try:
-                    process.communicate(timeout=5)
+                    process.communicate(timeout=2)
                 except Exception:
                     pass
+                if cancelled:
+                    raise GenerationCancelled("Generation stopped by user.")
                 return (
-                    "STATUS: ERROR\n"
-                    "Terminal command timed out after 90 seconds.\n"
+                    "STATUS: ERROR\\n"
+                    "Terminal command timed out after 20 seconds.\\n"
                     "If the program is interactive, provide test input "
                     "through the terminal input field instead of waiting "
                     "for interactive user input."
