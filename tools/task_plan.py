@@ -12,7 +12,6 @@ _DONE = {"completed", "complete", "done", "verified"}
 _FAILED = {"failed", "error"}
 _RUNNING = {"in_progress", "in progress", "running", "active"}
 _VALID = _DONE | _FAILED | _RUNNING | {"pending"}
-MAX_STEPS = 20
 MAX_TEXT = 300
 
 
@@ -34,7 +33,7 @@ def normalize_plan(steps):
     if not isinstance(steps, list) or not steps:
         raise ValueError("'steps' must be a non-empty list.")
     normalized = []
-    for index, step in enumerate(steps[:MAX_STEPS], 1):
+    for index, step in enumerate(steps, 1):
         if isinstance(step, str):
             step = {"description": step}
         if not isinstance(step, dict):
