@@ -561,6 +561,21 @@ class NovaCore:
     def _check_cancelled(self):
         raise_if_cancelled(getattr(self, "cancel_event", None))
 
+    def _record_cancelled_run(self, goal, loop=None):
+        """Persist a terminal cancelled state instead of leaving a run marked active."""
+        state = getattr(self, "execution_state", None)
+        if not isinstance(state, dict):
+            return
+        run_state = dict(getattr(loop, "last_run_state", None) or {})
+        run_state.update({
+            "goal": str(goal or "")[:1000],
+            "status": "cancelled",
+            "completed": False,
+            "cancelled": True,
+        })
+        state["last_run_state"] = run_state
+        self._status("TASK_RUN_STATE:" + json.dumps(run_state, ensure_ascii=False))
+
     def _status(self, message):
         if self.status_callback:
             try:
@@ -1767,6 +1782,7 @@ class NovaCore:
         except Exception as exc:
             from agent.cancellation import GenerationCancelled
             if isinstance(exc, GenerationCancelled):
+                self._record_cancelled_run(message, loop=loop)
                 raise
             logging.exception("Native tool loop failed")
             response = _tool_failure_message(exc)
