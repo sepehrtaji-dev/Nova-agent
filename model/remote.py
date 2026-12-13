@@ -101,7 +101,9 @@ def _extract_reasoning_summary(delta):
                 continue
             value = item.get("summary", item.get("text", ""))
             if isinstance(value, str) and value.strip():
-                parts.append(value.strip())
+                # Validate emptiness without trimming the fragment: leading or
+                # trailing spaces may be the separator between streamed chunks.
+                parts.append(value)
         return "\n".join(parts)
     return ""
 
