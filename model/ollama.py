@@ -471,6 +471,7 @@ class OllamaBrain:
         thinking_parts = []
         summary_parts = []
         calls = []
+        status_emitted = False
         thought_emitted = False
         think_disabled = False
         total_attempts = _retry_attempts()
@@ -496,6 +497,13 @@ class OllamaBrain:
                         thought = thought if isinstance(thought, str) else str(thought)
                         thinking_parts.append(thought)
                         emitted = True
+                        # Ollama exposes a private native trace, not a
+                        # user-facing summary. Show only a truthful status.
+                        if not summary and not status_emitted and callable(on_thought_delta):
+                            on_thought_delta(
+                                "Ollama is processing this request with its native thinking channel."
+                            )
+                            status_emitted = True
                     if summary:
                         summary = summary if isinstance(summary, str) else str(summary)
                         summary_parts.append(summary)
@@ -738,6 +746,7 @@ class OllamaBrain:
         chunks = []
         thinking_parts = []
         summary_parts = []
+        status_emitted = False
         thought_emitted = False
         think_disabled = False
         total_attempts = _retry_attempts()
@@ -765,6 +774,13 @@ class OllamaBrain:
                         thought = thought if isinstance(thought, str) else str(thought)
                         thinking_parts.append(thought)
                         emitted = True
+                        # Ollama exposes a private native trace, not a
+                        # user-facing summary. Show only a truthful status.
+                        if not summary and not status_emitted and callable(on_thought_delta):
+                            on_thought_delta(
+                                "Ollama is processing this request with its native thinking channel."
+                            )
+                            status_emitted = True
                     if summary:
                         summary = summary if isinstance(summary, str) else str(summary)
                         summary_parts.append(summary)
