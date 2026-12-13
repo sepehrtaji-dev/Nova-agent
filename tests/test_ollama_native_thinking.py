@@ -126,8 +126,8 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertEqual(answers, ["Final answer."])
         self.assertEqual(thoughts, ["The model is checking the request."])
 
-    def test_standard_stream_summarizes_raw_thinking_without_exposing_trace(self):
-        """Only a public summary may reach the UI when Ollama omits one."""
+    def test_standard_stream_does_not_invent_summary_when_provider_omits_it(self):
+        """Raw native thinking stays private; no second model call is made."""
         brain = OllamaBrain(model="gemma4:latest")
         chunks = [
             Chunk(Message(thinking="PRIVATE TRACE A")),
@@ -136,28 +136,20 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         ]
         thoughts = []
         answers = []
-
-        def summarize(prompt, trace, on_summary):
-            self.assertEqual(prompt, "hi")
-            self.assertEqual(trace, "PRIVATE TRACE APRIVATE TRACE B")
-            on_summary("A concise greeting is appropriate.")
-
         with (
             patch("model.ollama.ollama.show", return_value={
                 "thinking": {"values": [False, True], "default": True},
                 "capabilities": ["completion", "thinking"],
             }),
             patch("model.ollama.ollama.chat", return_value=iter(chunks)) as chat,
-            patch.object(brain, "_summarize_thinking", side_effect=summarize) as summarizer,
+            patch.object(brain, "generate", side_effect=AssertionError("extra inference")),
         ):
             result = brain.generate_stream(
                 "hi", answers.append, system_prompt="Nova",
                 on_thought_delta=thoughts.append, think=True,
             )
         self.assertIs(chat.call_args.kwargs["think"], True)
-        summarizer.assert_called_once()
-        self.assertEqual(thoughts, ["A concise greeting is appropriate."])
-        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
+        self.assertEqual(thoughts, [])
         self.assertEqual(answers, ["Hi there!"])
         self.assertEqual(result, "Hi there!")
 
@@ -242,8 +234,8 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertEqual(result, "Final answer.")
 
 
-    def test_tool_turn_summarizes_raw_thinking_without_exposing_trace(self):
-        """Tool-call turns retain raw context internally but publish a summary."""
+    def test_tool_turn_does_not_invent_summary_when_provider_omits_it(self):
+        """Private native traces are retained internally but never summarized."""
         brain = OllamaBrain(model="gemma4:latest")
         chunks = [
             Chunk(Message(thinking="PRIVATE TRACE A")),
@@ -251,35 +243,22 @@ class OllamaNativeThinkingTests(unittest.TestCase):
             Chunk(Message(tool_calls=[{"function": {"name": "list_files", "arguments": {}}}])),
         ]
         thoughts = []
-
-        def summarize(prompt, trace, on_summary):
-            self.assertEqual(prompt, "look around")
-            self.assertEqual(trace, "PRIVATE TRACE APRIVATE TRACE B")
-            summary = "The next step is to inspect the project files."
-            on_summary(summary)
-            return summary
-
         with (
             patch("model.ollama.ollama.show", return_value={
                 "thinking": {"values": [False, True], "default": True},
                 "capabilities": ["completion", "thinking"],
             }),
             patch("model.ollama.ollama.chat", return_value=iter(chunks)) as chat,
-            patch.object(brain, "_summarize_thinking", side_effect=summarize) as summarizer,
+            patch.object(brain, "generate", side_effect=AssertionError("extra inference")),
         ):
             result = brain.generate_tool_turn_stream(
                 [{"role": "user", "content": "look around"}], [],
                 think=True, on_thought_delta=thoughts.append,
             )
         self.assertEqual(chat.call_count, 1)
-        summarizer.assert_called_once()
-        self.assertEqual(thoughts, ["The next step is to inspect the project files."])
-        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
+        self.assertEqual(thoughts, [])
         self.assertEqual(result["thinking"], "PRIVATE TRACE APRIVATE TRACE B")
-        self.assertEqual(
-            result["reasoning_summary"],
-            "The next step is to inspect the project files.",
-        )
+        self.assertEqual(result["reasoning_summary"], "")
         self.assertEqual(len(result["tool_calls"]), 1)
 
     def test_tool_turn_retries_without_think_when_server_rejects_it(self):
