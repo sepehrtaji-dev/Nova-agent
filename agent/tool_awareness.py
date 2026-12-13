@@ -234,12 +234,21 @@ def select_tools_for_request(core, message, allowed_tools):
         if name in allowed:
             selected.add(name)
 
+    # Generic repository/issue mentions may expose read-only discovery tools,
+    # never file mutation or branch creation.
     base = {
         "get_repository", "search_repositories", "search_code", "list_branches", "get_branch",
         "list_commits", "get_commit", "list_tags", "compare_commits", "get_tree",
-        "get_file", "update_file", "create_file", "create_branch",
+        "get_file",
     }
     selected |= {f"noviqx_github_{name}" for name in base} & github_names
+
+    if re.search(r"\\b(?:create|add|write|upload)\\b[^.!?\\n]{0,40}\\bfile\\b|\\bnew file\\b", text):
+        add_if_allowed("noviqx_github_create_file")
+    if re.search(r"\\b(?:update|edit|modify|overwrite|replace)\\b[^.!?\\n]{0,40}\\bfile\\b", text):
+        add_if_allowed("noviqx_github_update_file")
+    if re.search(r"\\b(?:create|make|open)\\b[^.!?\\n]{0,40}\\bbranch\\b|\\bnew branch\\b", text):
+        add_if_allowed("noviqx_github_create_branch")
 
     if re.search(r"\b(?:account|connected|installation|identity|who am i|permissions)\b", text):
         add_if_allowed("get_me")
