@@ -881,8 +881,12 @@ class AgentWorker(QThread):
             if self.cancel_event.is_set():
                 self.cancelled.emit()
             else:
-                self.completed.emit(str(result))
+                # Finish title work before announcing completion. The UI may
+                # enable the next turn as soon as completed is delivered, and
+                # sharing this Core/brain with a title request after that point
+                # would allow concurrent model calls on the same instance.
                 if self.generate_title and self.chat_id:
+                    title = ""
                     try:
                         title = self.core.brain.generate(
                             "Create a concise title for this conversation. "
@@ -898,12 +902,16 @@ class AgentWorker(QThread):
                         title = " ".join(str(title or "").strip().strip(chr(34) + chr(39) + chr(96)).split())
                         title = re.sub(r"^(title|عنوان)\s*[:：-]\s*", "", title, flags=re.IGNORECASE)
                         title = title[:64].strip()
-                        if title:
-                            self.title_generated.emit(self.chat_id, title)
                     except Exception:
-                        # Title generation is auxiliary; a failed title call
-                        # must never turn a successful chat response into an error.
-                        pass
+                        # Keep a usable title even when the optional title
+                        # request fails; never leave a successfully-created
+                        # chat permanently named "New chat".
+                        title = ""
+                    if not title:
+                        title = " ".join(str(self.message or "").splitlines()[0].split())[:64].strip()
+                    if title:
+                        self.title_generated.emit(self.chat_id, title)
+                self.completed.emit(str(result))
         except GenerationCancelled:
             self._flush_deltas()
             self.cancelled.emit()
