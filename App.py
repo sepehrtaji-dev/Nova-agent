@@ -791,7 +791,7 @@ class AgentWorker(QThread):
     the GUI event queue and QTextDocument layout work can fall behind generation.
     """
     status = Signal(str)
-    subagent_approval_requested = Signal(str, str, object)
+    subagent_approval_requested = Signal(object, str, str, object)
     completed = Signal(str)
     title_generated = Signal(str, str)
     failed = Signal(str)
@@ -826,7 +826,7 @@ class AgentWorker(QThread):
         with self._approval_lock:
             self._pending_approvals[request_id] = request
         self.subagent_approval_requested.emit(
-            request_id, str(task or "")[:1200], list(capabilities or [])
+            self, request_id, str(task or "")[:1200], list(capabilities or [])
         )
         while not request["event"].wait(0.1):
             if self.cancel_event.is_set():
@@ -3248,8 +3248,7 @@ class NovaWindow(QMainWindow):
         self._active_workers.add(self.worker)
         self.worker.status.connect(self._on_status)
         self.worker.subagent_approval_requested.connect(
-            lambda request_id, task, capabilities, source=self.worker:
-                self._on_subagent_approval_requested(source, request_id, task, capabilities)
+            self._on_subagent_approval_requested
         )
         self.worker.title_generated.connect(self._on_chat_title_generated)
         self.worker.completed.connect(self._on_finished)
