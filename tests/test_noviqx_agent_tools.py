@@ -300,6 +300,36 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         self.assertIn("noviqx_github_get_repository", selected)
         self.assertIn("noviqx_github_create_pull_request", selected)
 
+    def test_prs_plural_is_detected_without_repository_wording(self):
+        allowed = {
+            "noviqx_github_list_pull_requests",
+            "noviqx_github_get_pull_request",
+            "noviqx_github_merge_pull_request",
+        }
+        for message in ("PRs", "List PRs", "Show me the open PRs"):
+            with self.subTest(message=message):
+                selected = select_tools_for_request(None, message, allowed)
+                self.assertIn("noviqx_github_list_pull_requests", selected)
+                self.assertNotIn("noviqx_github_merge_pull_request", selected)
+
+    def test_ack_only_inherits_scope_from_adjacent_confirmation_pair(self):
+        allowed = {
+            "noviqx_github_get_repository",
+            "noviqx_github_list_pull_requests",
+            "noviqx_github_create_pull_request",
+        }
+        unrelated_intervening_turn = [
+            {"role": "user", "content": "Can you create a PR in this GitHub repo?"},
+            {"role": "assistant", "content": "Would you like me to go ahead?"},
+            {"role": "user", "content": "What is the weather?"},
+            {"role": "assistant", "content": "It is cloudy. Anything else?"},
+        ]
+        selected = select_tools_for_request(
+            None, "yes, go ahead", allowed,
+            conversation_history=unrelated_intervening_turn,
+        )
+        self.assertFalse(any(name.startswith("noviqx_github_") for name in selected))
+
     def test_ack_does_not_reactivate_completed_github_task(self):
         allowed = {"noviqx_github_get_repository", "noviqx_github_create_pull_request"}
         history = [
