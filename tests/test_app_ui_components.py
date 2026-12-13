@@ -17,6 +17,19 @@ class AppUIComponentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_shutdown_timeout_explains_which_background_worker_blocks_close(self):
+        from types import SimpleNamespace
+
+        window = SimpleNamespace()
+        with mock.patch("App.QMessageBox.information") as show_message:
+            NovaWindow._show_shutdown_timeout(window, "Remote model discovery")
+
+        show_message.assert_called_once()
+        args = show_message.call_args.args
+        self.assertEqual(args[1], "Nova is still stopping")
+        self.assertIn("Remote model discovery", args[2])
+        self.assertIn("close Nova again", args[2])
+
     def test_failed_capability_probe_is_not_cached(self):
         from types import SimpleNamespace
 
