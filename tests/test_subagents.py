@@ -95,7 +95,7 @@ class SubagentToolTests(unittest.TestCase):
             {"task": "Inspect the API design."},
             {"parent_access": {"pc": True}},
         )
-        with mock.patch("agent.core.NovaCore", FakeCore) as factory:
+        with mock.patch("agent.core.NovaCore") as factory:
             result = json.loads(tool.run(json.dumps(prepared)))
         self.assertEqual(result["status"], "failed")
         self.assertIn("requires explicit user approval", result["error"])
@@ -110,7 +110,7 @@ class SubagentToolTests(unittest.TestCase):
                 "approval_callback": lambda *_: {"approved": False, "capabilities": []},
             },
         )
-        with mock.patch("agent.core.NovaCore", FakeCore) as factory:
+        with mock.patch("agent.core.NovaCore") as factory:
             result = json.loads(tool.run(json.dumps(prepared)))
         self.assertEqual(result["status"], "failed")
         self.assertIn("not approved", result["error"])
