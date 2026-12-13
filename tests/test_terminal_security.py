@@ -303,6 +303,8 @@ class TerminalSecurityTests(unittest.TestCase):
 
 
     def test_timeout_message_uses_real_newlines(self):
+        import os
+        import signal
         from unittest.mock import patch
 
         class FakeProcess:
@@ -316,13 +318,22 @@ class TerminalSecurityTests(unittest.TestCase):
                 self.killed = True
 
         process = FakeProcess()
-        with (
+        base_patches = (
             patch("tools.terminal.subprocess.Popen", return_value=process),
             patch("tools.terminal.time.monotonic", side_effect=[0.0, 21.0]),
-        ):
-            result = self.tool.run({"command": "python --version", "location": "projects"})
+        )
+        with base_patches[0], base_patches[1]:
+            if os.name == "nt":
+                result = self.tool.run({"command": "python --version", "location": "projects"})
+                self.assertTrue(process.killed)
+            else:
+                with (
+                    patch("tools.terminal.os.getpgid", return_value=process.pid),
+                    patch("tools.terminal.os.killpg") as kill_group,
+                ):
+                    result = self.tool.run({"command": "python --version", "location": "projects"})
+                kill_group.assert_called_once_with(process.pid, signal.SIGKILL)
 
-        self.assertTrue(process.killed)
         self.assertIn("STATUS: ERROR\nTerminal command timed out", result)
         self.assertNotIn(r"STATUS: ERROR\nTerminal", result)
 
