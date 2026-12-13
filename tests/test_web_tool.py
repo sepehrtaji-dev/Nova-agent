@@ -1,4 +1,5 @@
 import unittest
+import threading
 
 from agent.verifier import Verifier
 from tools.web import WebSearchTool
@@ -192,6 +193,64 @@ class WebFetchTransportRegressionTests(unittest.TestCase):
 
         self.assertTrue(result.startswith("WEB_FETCH_ERROR:"), result)
         self.assertIn("non-public IP", result)
+
+    def test_fetch_closes_blocked_response_when_cancelled(self):
+        from email.message import Message
+        from unittest.mock import patch
+        import socket
+
+        public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        read_started = threading.Event()
+        response_closed = threading.Event()
+        cancel_event = threading.Event()
+
+        class BlockingResponse:
+            def __init__(self):
+                self.headers = Message()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+                return False
+
+            def read(self, _size=-1):
+                read_started.set()
+                if not response_closed.wait(2):
+                    raise AssertionError("response was not closed after cancellation")
+                raise OSError("response closed")
+
+            def close(self):
+                response_closed.set()
+
+            def geturl(self):
+                return "https://public.example/start"
+
+        response = BlockingResponse()
+
+        class FakeOpener:
+            def open(self, _request, timeout):
+                return response
+
+        def cancel_after_read_starts():
+            self.assertTrue(read_started.wait(1))
+            cancel_event.set()
+
+        canceller = threading.Thread(target=cancel_after_read_starts, daemon=True)
+        with patch("tools.web.socket.getaddrinfo", return_value=public), patch(
+            "tools.web.urllib.request.build_opener", return_value=FakeOpener(),
+        ):
+            canceller.start()
+            from agent.cancellation import GenerationCancelled
+            with self.assertRaises(GenerationCancelled):
+                self.tool.fetch(
+                    {"url": "https://public.example/start"},
+                    cancel_event=cancel_event,
+                )
+        canceller.join(timeout=1)
+        self.assertTrue(response_closed.is_set())
 
     def test_response_size_limit_stops_oversized_pages(self):
         from unittest.mock import patch
