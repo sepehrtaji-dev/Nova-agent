@@ -333,13 +333,16 @@ class WebSearchTool:
         from html.parser import HTMLParser
 
         class Extractor(HTMLParser):
-            HIDDEN = {"script", "style", "noscript", "svg", "nav", "footer", "aside", "form"}
+            HIDDEN = {"script", "style", "noscript", "svg"}
+            OPTIONAL_HIDDEN = {"nav", "footer", "aside"}
             BLOCK = {"p", "div", "section", "article", "main", "header", "blockquote", "pre"}
 
             def __init__(self):
                 super().__init__(convert_charrefs=True)
                 self.parts = []
                 self.hidden_depth = 0
+                self.optional_hidden_stack = []
+                self.optional_hidden_parts = []
                 self.links = []
 
             def handle_starttag(self, tag, attrs):
@@ -349,6 +352,14 @@ class WebSearchTool:
                     return
                 if tag in self.HIDDEN:
                     self.hidden_depth = 1
+                    return
+                if self.optional_hidden_stack:
+                    if tag in self.OPTIONAL_HIDDEN:
+                        self.optional_hidden_stack.append(tag)
+                    return
+                if tag in self.OPTIONAL_HIDDEN:
+                    self.optional_hidden_stack.append(tag)
+                    self.optional_hidden_parts = []
                     return
                 if tag in self.BLOCK: self.parts.append("\n\n")
                 if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
@@ -364,12 +375,22 @@ class WebSearchTool:
 
             def handle_data(self, data):
                 if self.hidden_depth: return
+                if self.optional_hidden_stack:
+                    self.optional_hidden_parts.append(data)
+                    return
                 self.parts.append(data)
                 if self.links: self.links[-1][1].append(data)
 
             def handle_endtag(self, tag):
                 if self.hidden_depth:
                     if tag in self.HIDDEN: self.hidden_depth = max(0, self.hidden_depth - 1)
+                    return
+                if self.optional_hidden_stack:
+                    if tag in self.optional_hidden_stack:
+                        index = len(self.optional_hidden_stack) - 1 - self.optional_hidden_stack[::-1].index(tag)
+                        del self.optional_hidden_stack[index:]
+                        if not self.optional_hidden_stack:
+                            self.optional_hidden_parts = []
                     return
                 if tag == "a" and self.links:
                     href, label_parts = self.links.pop()
@@ -381,6 +402,10 @@ class WebSearchTool:
         parser = Extractor()
         parser.feed(str(document or ""))
         parser.close()
+        # If a navigation/aside/footer element is malformed and never closes,
+        # retain its buffered text rather than hiding the rest of the document.
+        if parser.optional_hidden_stack:
+            parser.parts.extend(parser.optional_hidden_parts)
         lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
         return "\n".join(line for line in lines if line).strip()
 
