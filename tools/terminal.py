@@ -127,7 +127,7 @@ class TerminalTool:
                 # is caught when Nova itself is running on POSIX.
                 native_candidate = (
                     candidate if os.name == "nt"
-                    else candidate.replace("\\\\", os.sep)
+                    else candidate.replace("\\", os.sep)
                 )
                 if os.path.isabs(native_candidate):
                     resolved = os.path.realpath(native_candidate)
