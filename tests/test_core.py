@@ -1475,6 +1475,65 @@ class CoreTests(unittest.TestCase):
                          ["completed", "superseded", "completed"])
         self.assertEqual(len(core.execution_state["verified_tools"]), 2)
 
+    def test_stream_typeerror_after_partial_output_does_not_retry_request(self):
+        class PartialThenTypeErrorBrain:
+            effort = "medium"
+
+            def __init__(self):
+                self.calls = 0
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, **kwargs):
+                self.calls += 1
+                on_answer("partial answer")
+                raise TypeError("unexpected keyword argument 'think'")
+
+        brain = PartialThenTypeErrorBrain()
+        core = NovaCore.__new__(NovaCore)
+        core.brain = brain
+        core.thinking_enabled = True
+        events = []
+        core.status_callback = events.append
+        core._check_cancelled = lambda: None
+
+        with self.assertRaisesRegex(TypeError, "unexpected keyword argument"):
+            core._generate_with_native_thinking("test prompt", "system")
+
+        self.assertEqual(brain.calls, 1)
+        self.assertEqual(
+            [event for event in events if event.startswith("MODEL_ANSWER_DELTA:")],
+            ["MODEL_ANSWER_DELTA:partial answer"],
+        )
+        self.assertEqual(events.count("MODEL_THOUGHT_END"), 0)
+
+    def test_stream_filters_unsupported_keywords_before_request(self):
+        class LegacyBrain:
+            effort = "medium"
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, system_prompt=None):
+                on_answer("single answer")
+                return "single answer"
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = LegacyBrain()
+        core.thinking_enabled = True
+        events = []
+        core.status_callback = events.append
+        core._check_cancelled = lambda: None
+
+        result = core._generate_with_native_thinking("test prompt", "system")
+
+        self.assertEqual(result, "single answer")
+        self.assertEqual(
+            [event for event in events if event.startswith("MODEL_ANSWER_DELTA:")],
+            ["MODEL_ANSWER_DELTA:single answer"],
+        )
+
     def test_model_thought_end_is_emitted_when_stream_raises(self):
         class ThinkingBrain:
             effort = "medium"
