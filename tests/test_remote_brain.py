@@ -248,6 +248,39 @@ class RemoteBrainTests(unittest.TestCase):
         self.assertNotIn("PRIVATE INTERNAL TRACE", "".join(thoughts))
         self.assertEqual(result["content"], "Ready.")
 
+    def test_remote_stream_preserves_spaces_between_summary_fragments(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def __init__(self):
+                events = [
+                    {"choices": [{"delta": {"reasoning_details": [
+                        {"type": "reasoning.summary", "text": "Planning "}
+                    ]}}]},
+                    {"choices": [{"delta": {"reasoning_details": [
+                        {"type": "reasoning.summary", "text": "the next step."}
+                    ]}}]},
+                    {"choices": [{"delta": {"content": "Ready."}}]},
+                ]
+                self.lines = iter([
+                    ("data: " + json.dumps(event) + "\\n").encode("utf-8")
+                    for event in events
+                ] + [b"data: [DONE]\\n"])
+            def readline(self):
+                return next(self.lines, b"")
+
+        thoughts = []
+        with mock.patch("model.remote.urllib.request.urlopen", return_value=FakeResponse()):
+            self.brain.generate_stream(
+                "hello",
+                on_token=lambda _token: None,
+                on_thought_delta=thoughts.append,
+            )
+
+        self.assertEqual("".join(thoughts), "Planning the next step.")
+
     def test_remote_tool_stream_does_not_make_extra_call_when_summary_is_missing(self):
         class FakeResponse:
             def __enter__(self):
