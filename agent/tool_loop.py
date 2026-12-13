@@ -472,11 +472,11 @@ class ToolCallingLoop:
             # A terminal call is not evidence that tests ran merely because it
             # succeeded. Only recognize explicit test-runner invocations.
             test_command = re.search(
-                r"\\bpytest\\b|\\btox\\b|\\bnox\\b|\\bctest\\b|"
-                r"\\bpython(?:[0-9.]*)?\\s+-m\\s+unittest\\b|"
-                r"\\b(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?test\\b|"
-                r"\\bcargo\\s+test\\b|\\bgo\\s+test\\b|"
-                r"\\buv\\s+run\\s+pytest\\b",
+                r"\bpytest\b|\btox\b|\bnox\b|\bctest\b|"
+                r"\bpython(?:[0-9.]*)?\s+-m\s+unittest\b|"
+                r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|"
+                r"\bcargo\s+test\b|\bgo\s+test\b|"
+                r"\buv\s+run\s+pytest\b",
                 command,
                 flags=re.IGNORECASE,
             )
@@ -495,7 +495,7 @@ class ToolCallingLoop:
     def _plan_description_matches(description, phrases):
         normalized = " ".join(str(description or "").casefold().split())
         return any(
-            re.search(r"(?<!\\w)" + re.escape(phrase) + r"(?!\\w)", normalized)
+            re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", normalized)
             for phrase in phrases
         )
 
