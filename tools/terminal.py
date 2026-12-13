@@ -96,20 +96,34 @@ class TerminalTool:
             if token.startswith("-") and len(token) > 2:
                 for index in range(1, len(token) - 1):
                     suffix = token[index + 1:]
-                    if suffix.startswith(("/", "\\\\", ".", "..")):
+                    if suffix.startswith(("/", "\\", ".", "..")):
                         candidates.append(suffix)
 
             for candidate in candidates:
                 if not isinstance(candidate, str) or not candidate:
                     continue
                 has_path_syntax = (
-                    "/" in candidate or "\\\\" in candidate
+                    "/" in candidate or "\\" in candidate
                     or os.path.isabs(candidate) or ntpath.isabs(candidate)
                     or candidate in {".", ".."}
                 )
                 if not has_path_syntax:
                     continue
-                if os.path.isabs(candidate) or ntpath.isabs(candidate):
+                # A Windows absolute path is never valid on POSIX, even
+                # though os.path.realpath() would otherwise treat it as a
+                # relative filename containing a colon and backslashes.
+                if ntpath.isabs(candidate) and not os.path.isabs(candidate):
+                    return (
+                        "Terminal error: command arguments must stay inside "
+                        "the selected workspace."
+                    )
+                drive, _ = ntpath.splitdrive(candidate)
+                if drive and not os.path.splitdrive(candidate)[0]:
+                    return (
+                        "Terminal error: command arguments must stay inside "
+                        "the selected workspace."
+                    )
+                if os.path.isabs(candidate):
                     resolved = os.path.realpath(candidate)
                 else:
                     resolved = os.path.realpath(os.path.join(cwd, candidate))
