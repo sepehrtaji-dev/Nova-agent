@@ -260,5 +260,37 @@ class TerminalSecurityTests(unittest.TestCase):
                     os.unlink(link)
 
 
+    def test_terminal_process_is_killed_promptly_when_cancelled(self):
+        import subprocess
+        import threading
+        from unittest import mock
+        from agent.cancellation import GenerationCancelled
+
+        event = threading.Event()
+
+        class FakeProcess:
+            pid = 12345
+            returncode = -9
+            def __init__(self):
+                self.calls = 0
+                self.killed = False
+            def communicate(self, input=None, timeout=None):
+                self.calls += 1
+                event.set()
+                raise subprocess.TimeoutExpired("fake-command", timeout)
+            def kill(self):
+                self.killed = True
+
+        process = FakeProcess()
+        with mock.patch("tools.terminal.subprocess.Popen", return_value=process):
+            with mock.patch("tools.terminal.os.name", "nt"):
+                with self.assertRaises(GenerationCancelled):
+                    self.tool.run(
+                        {"command": "python --version", "location": "projects"},
+                        cancel_event=event,
+                    )
+        self.assertTrue(process.killed)
+        self.assertEqual(process.calls, 1)
+
 if __name__ == "__main__":
     unittest.main()
