@@ -93,11 +93,10 @@ class TerminalTool:
             # Handle common attached option values, e.g. -I../../outside
             # and -o/tmp/output, without interpreting ordinary option names
             # such as --verbose as paths.
-            if token.startswith("-") and len(token) > 2:
-                for index in range(1, len(token) - 1):
-                    suffix = token[index + 1:]
-                    if suffix.startswith(("/", "\\", ".", "..")):
-                        candidates.append(suffix)
+            if token.startswith("-") and not token.startswith("--") and len(token) > 2:
+                suffix = token[2:]
+                if suffix.startswith(("/", "\\", ".", "..")):
+                    candidates.append(suffix)
 
             for candidate in candidates:
                 if not isinstance(candidate, str) or not candidate:
