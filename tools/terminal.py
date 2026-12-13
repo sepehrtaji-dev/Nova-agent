@@ -123,10 +123,16 @@ class TerminalTool:
                         "Terminal error: command arguments must stay inside "
                         "the selected workspace."
                     )
-                if os.path.isabs(candidate):
-                    resolved = os.path.realpath(candidate)
+                # Normalize Windows separators too, so backslash traversal
+                # is caught when Nova itself is running on POSIX.
+                native_candidate = (
+                    candidate if os.name == "nt"
+                    else candidate.replace("\\\\", os.sep)
+                )
+                if os.path.isabs(native_candidate):
+                    resolved = os.path.realpath(native_candidate)
                 else:
-                    resolved = os.path.realpath(os.path.join(cwd, candidate))
+                    resolved = os.path.realpath(os.path.join(cwd, native_candidate))
                 try:
                     inside = os.path.commonpath((workspace, resolved)) == workspace
                 except ValueError:
