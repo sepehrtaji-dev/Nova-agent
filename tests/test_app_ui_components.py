@@ -342,15 +342,44 @@ class AppUIComponentTests(unittest.TestCase):
 
         core = FakeCore()
         worker = AgentWorker(core, "Help me plan Nova", generate_title=True, chat_id="chat-new")
-        titles = []
-        completed = []
-        worker.title_generated.connect(lambda chat_id, title: titles.append((chat_id, title)))
-        worker.completed.connect(completed.append)
+        events = []
+        worker.title_generated.connect(lambda chat_id, title: events.append(("title", chat_id, title)))
+        worker.completed.connect(lambda answer: events.append(("completed", answer)))
         worker.run()
 
-        self.assertEqual(completed, ["The answer"])
-        self.assertEqual(titles, [("chat-new", "Nova Project Planning")])
+        self.assertEqual(events, [
+            ("title", "chat-new", "Nova Project Planning"),
+            ("completed", "The answer"),
+        ])
         self.assertIn("Return only the title", core.brain.prompt)
+
+    def test_agent_worker_uses_first_message_as_title_when_title_generation_fails(self):
+        class FakeBrain:
+            def generate(self, _prompt, system_prompt=None):
+                raise RuntimeError("title provider unavailable")
+
+        class FakeCore:
+            def __init__(self):
+                self.brain = FakeBrain()
+                self.cancel_event = None
+                self.status_callback = None
+
+            def ask(self, _message):
+                return "The answer"
+
+        worker = AgentWorker(
+            FakeCore(), "  Plan a small Python project  ",
+            generate_title=True, chat_id="chat-fallback",
+        )
+        events = []
+        worker.title_generated.connect(lambda chat_id, title: events.append(("title", chat_id, title)))
+        worker.completed.connect(lambda answer: events.append(("completed", answer)))
+        worker.run()
+
+        self.assertEqual(events, [
+            ("title", "chat-fallback", "Plan a small Python project"),
+            ("completed", "The answer"),
+        ])
 
     def test_agent_worker_coalesces_stream_deltas_before_qt_delivery(self):
         worker = AgentWorker(object(), "test")
