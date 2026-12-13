@@ -149,7 +149,10 @@ class ToolRegistry:
             if input_data is None:
                 return function()
 
-            parameters = inspect.signature(function).parameters
+            try:
+                parameters = inspect.signature(function).parameters
+            except (TypeError, ValueError):
+                parameters = {}
             if "cancel_event" in parameters:
                 return function(input_data, cancel_event=cancel_event)
             return function(input_data)
