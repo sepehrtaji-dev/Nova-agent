@@ -9,6 +9,7 @@ from model.remote import RemoteBrainError, _scrub, _DEFAULT_SYSTEM_PROMPT, _iter
 
 
 class AnthropicBrain:
+    supports_cancel_event = True
     """Anthropic Messages API adapter with native tool-use round trips."""
     def __init__(self, model=None, api_key=None, base_url=None, timeout=120):
         self.model = str(model or os.getenv("NOVA_API_MODEL", "")).strip()
@@ -235,6 +236,174 @@ class AnthropicBrain:
             "tool_calls": calls,
             "finish_reason": "tool_calls" if calls else data.get("stop_reason", "stop"),
         }
+
+    def generate_tool_turn_stream(
+        self, messages, tools, system_prompt=None, options=None,
+        on_token=None, on_thought_delta=None, cancel_event=None,
+    ):
+        """Stream native Anthropic text, summaries, and tool-use deltas."""
+        from agent.cancellation import GenerationCancelled
+
+        if not self.is_configured():
+            raise RemoteBrainError(
+                "Anthropic provider is not configured. " + self.configuration_help()
+            )
+        payload = {
+            "model": self.model,
+            "max_tokens": 4096,
+            "system": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
+            "messages": self._convert_messages(messages),
+            "tools": self._convert_tools(tools),
+            "stream": True,
+        }
+        if isinstance(options, dict):
+            if "max_tokens" in options:
+                payload["max_tokens"] = int(options["max_tokens"])
+            elif "num_predict" in options:
+                payload["max_tokens"] = int(options["num_predict"])
+            for key in ("temperature", "top_p"):
+                if key in options:
+                    payload[key] = options[key]
+        self._thinking_options(payload, options)
+
+        def consume():
+            blocks = {}
+            stop_reason = None
+            request = urllib.request.Request(
+                f"{self.base_url}/v1/messages",
+                data=json.dumps(payload).encode("utf-8"),
+                method="POST",
+                headers={
+                    "content-type": "application/json",
+                    "x-api-key": self.api_key,
+                    "anthropic-version": "2023-06-01",
+                    "accept": "text/event-stream",
+                    "user-agent": "NovaAgent/2.3",
+                },
+            )
+            with urllib.request.urlopen(
+                request, timeout=self.timeout, context=ssl.create_default_context()
+            ) as response:
+                for raw_line in _iter_stream_lines(response, cancel_event, self.timeout):
+                    line = raw_line.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if not raw or raw == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    kind = event.get("type")
+                    if kind == "content_block_start":
+                        index = event.get("index", 0)
+                        block = event.get("content_block", {})
+                        if isinstance(block, dict):
+                            blocks[index] = dict(block)
+                    elif kind == "content_block_delta":
+                        index = event.get("index", 0)
+                        block = blocks.setdefault(index, {"type": "text", "text": ""})
+                        delta = event.get("delta", {})
+                        if not isinstance(delta, dict):
+                            continue
+                        delta_type = delta.get("type")
+                        if delta_type == "text_delta":
+                            token = str(delta.get("text", "") or "")
+                            block["text"] = str(block.get("text", "")) + token
+                            if token and callable(on_token):
+                                on_token(token)
+                        elif delta_type == "thinking_delta":
+                            summary = str(delta.get("thinking", "") or "")
+                            block["thinking"] = str(block.get("thinking", "")) + summary
+                            if summary and callable(on_thought_delta):
+                                on_thought_delta(summary)
+                        elif delta_type == "input_json_delta":
+                            block["_partial_json"] = str(
+                                block.get("_partial_json", "")
+                            ) + str(delta.get("partial_json", "") or "")
+                    elif kind == "message_delta":
+                        delta = event.get("delta", {})
+                        if isinstance(delta, dict):
+                            stop_reason = delta.get("stop_reason", stop_reason)
+
+            provider_content = []
+            calls = []
+            for index in sorted(blocks):
+                block = dict(blocks[index])
+                partial = block.pop("_partial_json", "")
+                if block.get("type") == "tool_use":
+                    raw_input = block.get("input")
+                    if partial:
+                        try:
+                            raw_input = json.loads(partial)
+                        except json.JSONDecodeError as exc:
+                            raise RemoteBrainError(
+                                "Anthropic streamed an incomplete tool input JSON."
+                            ) from exc
+                    if not isinstance(raw_input, dict):
+                        raw_input = {}
+                    block["input"] = raw_input
+                    calls.append({
+                        "id": str(block.get("id", "")),
+                        "type": "function",
+                        "function": {
+                            "name": str(block.get("name", "")),
+                            "arguments": json.dumps(raw_input, ensure_ascii=False),
+                        },
+                    })
+                provider_content.append(block)
+            text_content = "\\n".join(
+                str(block.get("text", "")) for block in provider_content
+                if block.get("type") == "text"
+            ).strip()
+            thinking = self._extract_thinking_summary({"content": provider_content})
+            return {
+                "content": text_content,
+                "thinking": thinking,
+                "provider_content": provider_content,
+                "tool_calls": calls,
+                "finish_reason": "tool_calls" if calls else (stop_reason or "stop"),
+            }
+
+        try:
+            return consume()
+        except urllib.error.HTTPError as exc:
+            if "thinking" in payload and exc.code == 400:
+                try:
+                    exc.close()
+                except Exception:
+                    pass
+                payload.pop("thinking", None)
+                try:
+                    return consume()
+                except urllib.error.HTTPError as retry:
+                    try:
+                        detail = retry.read().decode("utf-8", "replace")[:500]
+                    except Exception:
+                        detail = ""
+                    finally:
+                        retry.close()
+                    self.last_error = _scrub(detail, self.api_key)
+                    raise RemoteBrainError(
+                        f"Anthropic API returned HTTP {retry.code}: {self.last_error}"
+                    ) from retry
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:500]
+            except Exception:
+                detail = ""
+            finally:
+                exc.close()
+            self.last_error = _scrub(detail, self.api_key)
+            raise RemoteBrainError(
+                f"Anthropic API returned HTTP {exc.code}: {self.last_error}",
+                transient=exc.code in (408, 409, 429, 500, 502, 503, 504),
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self.last_error = _scrub(str(exc), self.api_key)
+            raise RemoteBrainError(
+                f"Anthropic stream failed: {self.last_error}", transient=True
+            ) from exc
 
     def generate_stream(
         self, prompt, on_token, system_prompt=None, json_mode=False, options=None,
