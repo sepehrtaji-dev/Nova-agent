@@ -208,7 +208,7 @@ def render_for_prompt(core, allowed_tools=None):
     )
 
 
-def select_tools_for_request(core, message, allowed_tools):
+def select_tools_for_request(core, message, allowed_tools, conversation_history=None):
     """Expose the relevant GitHub tools without advertising unrelated writes.
 
     All tools remain registered. This request-scoped view keeps small-model
@@ -221,9 +221,45 @@ def select_tools_for_request(core, message, allowed_tools):
     }
     text = " ".join(str(message or "").casefold().split())
     github_request = bool(re.search(
-        r"\b(?:github|noviqx|repository|repositories|repo|pull request|pull requests|pr|issue|issues)\b",
+        r"\b(?:github|noviqx|repository|repositories|repo|pull request|pull requests|prs?|issue|issues)\b",
         text,
     ))
+
+    # Only inherit GitHub scope for an affirmative reply to an explicit
+    # confirmation question about the immediately preceding GitHub request.
+    history = conversation_history if isinstance(conversation_history, list) else []
+    recent = [
+        item for item in history[-4:]
+        if isinstance(item, dict)
+        and str(item.get("role", "")).lower() in {"user", "assistant"}
+    ]
+    current_is_ack = bool(re.fullmatch(
+        r"(?:yes|yeah|yep|sure|okay|ok|go ahead|yes go ahead|yeah go ahead|"
+        r"sure go ahead|proceed|do it|please do|yes please|continue|"
+        r"go on|sounds good)[.!\\s]*",
+        text,
+    ))
+    if not github_request and current_is_ack and len(recent) >= 2:
+        previous_assistant = next(
+            (str(item.get("content", "")).casefold() for item in reversed(recent)
+             if str(item.get("role", "")).lower() == "assistant"),
+            "",
+        )
+        previous_user = next(
+            (str(item.get("content", "")).casefold() for item in reversed(recent)
+             if str(item.get("role", "")).lower() == "user"),
+            "",
+        )
+        asked_confirmation = bool(re.search(
+            r"\b(?:should i|would you like me to|want me to|shall i|"
+            r"do you want me to|say yes|confirm|go ahead|proceed)\b",
+            previous_assistant,
+        ))
+        prior_github = bool(re.search(
+            r"\b(?:github|noviqx|repository|repositories|repo|pull requests?|prs?|issues?)\b",
+            previous_user,
+        ))
+        github_request = asked_confirmation and prior_github
     if not github_request:
         return allowed - github_names
 
