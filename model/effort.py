@@ -42,6 +42,11 @@ class EffortAwareBrain:
     def set_model_capabilities(self, capabilities):
         if not isinstance(capabilities, dict):
             capabilities = {}
+        if capabilities.get("probe_error"):
+            # A transient probe failure is not a capability result. Drop the
+            # wrapper override and let the backend's live getter be retried.
+            self._capabilities_override = None
+            return
         self._capabilities_override = dict(capabilities)
         setter = getattr(self.brain, "set_model_capabilities", None)
         if callable(setter):
