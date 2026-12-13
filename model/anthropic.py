@@ -132,7 +132,24 @@ class AnthropicBrain:
             elif role == "assistant" and isinstance(item.get("tool_calls"), list):
                 provider_content = item.get("provider_content")
                 if isinstance(provider_content, list) and provider_content:
-                    result.append({"role": "assistant", "content": provider_content})
+                    # Defensively reconcile native Anthropic blocks with the
+                    # normalized calls that have corresponding tool_result
+                    # messages. Older or externally-built histories may still
+                    # contain tool_use blocks that Nova intentionally dropped.
+                    retained_call_ids = {
+                        str(call.get("id", ""))
+                        for call in item["tool_calls"]
+                        if isinstance(call, dict)
+                    }
+                    replay_content = [
+                        block for block in provider_content
+                        if not (
+                            isinstance(block, dict)
+                            and block.get("type") == "tool_use"
+                            and str(block.get("id", "")) not in retained_call_ids
+                        )
+                    ]
+                    result.append({"role": "assistant", "content": replay_content})
                     continue
                 blocks = []
                 if item.get("content"):
