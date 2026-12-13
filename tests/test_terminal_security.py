@@ -186,6 +186,7 @@ class TerminalSecurityTests(unittest.TestCase):
         outside = os.path.join(os.path.dirname(self.tool.projects_path), "outside.py")
         commands = (
             ['python', '../../outside.py'],
+            ['python', r'..\\..\\outside.py'],
             ['python', '-m', 'pytest', '../../outside'],
             ['tool', '--config=../../outside/config.json'],
             ['tool', '-I../../outside/include'],
