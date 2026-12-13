@@ -169,6 +169,24 @@ class RemoteBrainTests(unittest.TestCase):
         )
         self.assertEqual(sent_messages[2]["tool_call_id"], "call_previous")
 
+    def test_ollama_chat_and_tool_turns_share_one_context_size(self):
+        response = {"message": {"content": "done", "tool_calls": []}}
+        environment = {
+            "NOVA_NUM_CTX": "8192",
+            "NOVA_TOOL_NUM_CTX": "16384",
+        }
+        with mock.patch.dict(os.environ, environment, clear=False):
+            with mock.patch("model.ollama.ollama.chat", return_value=response) as tool_chat:
+                with mock.patch("model.ollama.chat_with_retries", return_value=response) as normal_chat:
+                    brain = OllamaBrain(model="test-model")
+                    brain.generate("normal chat")
+                    brain.generate_tool_turn(
+                        messages=[{"role": "user", "content": "tool turn"}],
+                        tools=[],
+                    )
+        self.assertEqual(normal_chat.call_args.kwargs["options"]["num_ctx"], 8192)
+        self.assertEqual(tool_chat.call_args.kwargs["options"]["num_ctx"], 8192)
+
     def test_ollama_native_tool_turn_uses_tool_name_for_tool_results(self):
         from model.ollama import OllamaBrain
 
