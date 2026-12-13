@@ -45,8 +45,7 @@ class ActivityMappingTests(unittest.TestCase):
             )
             phrase = activity_for(name)
             self.assertFalse(phrase.startswith("Using "), msg=name)
-            if name != "get_me":
-                self.assertNotIn("_", phrase, msg=name)
+            self.assertNotIn("_", phrase, msg=name)
 
     def test_known_tools_map_to_human_verbs(self):
         self.assertEqual(activity_for("web_search"), "Searching the web")
@@ -67,7 +66,7 @@ class ActivityMappingTests(unittest.TestCase):
             activity_for("web_search", {"query": "site:curseforge.com minecraft shaders"}),
             "Searching CurseForge",
         )
-        self.assertEqual(activity_for("get_me"), "get_me")
+        self.assertEqual(activity_for("get_me"), "Reading GitHub App identity")
 
     def test_unknown_tool_falls_back_to_a_readable_phrase(self):
         self.assertEqual(activity_for("mystery_tool"), "Using mystery_tool")
