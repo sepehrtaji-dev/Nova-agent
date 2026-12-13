@@ -308,9 +308,9 @@ class OllamaNativeThinkingTests(unittest.TestCase):
             os.environ["NOVA_TOOL_NUM_CTX"] = "32768"
             brain.generate_tool_turn_stream([{"role": "user", "content": "hi"}], [])
             self.assertEqual(seen[-1]["num_ctx"], 32768)
-            # A caller-supplied value always wins.
+            # Per-turn options cannot change the shared runner context.
             brain.generate_tool_turn_stream([{"role": "user", "content": "hi"}], [], options={"num_ctx": 9000})
-            self.assertEqual(seen[-1]["num_ctx"], 9000)
+            self.assertEqual(seen[-1]["num_ctx"], 32768)
 
 
 if __name__ == "__main__":
