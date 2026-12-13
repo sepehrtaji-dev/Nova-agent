@@ -261,6 +261,10 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
             previous_user,
         ))
         github_request = asked_confirmation and prior_github
+        if github_request:
+            # Re-evaluate the pending user request, not the assistant's
+            # confirmation wording or the short acknowledgement.
+            text = previous_user
     if not github_request:
         return allowed - github_names
 
