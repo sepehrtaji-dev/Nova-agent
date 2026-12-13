@@ -227,6 +227,51 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         self.assertIn("noviqx_github_delete_file", tools)
 
 
+    def test_generic_issue_and_repo_mentions_do_not_expose_write_tools(self):
+        write_tools = {
+            "noviqx_github_create_file",
+            "noviqx_github_update_file",
+            "noviqx_github_create_branch",
+        }
+        allowed = {
+            "noviqx_github_get_repository",
+            "noviqx_github_list_issues",
+            "noviqx_github_create_issue",
+            *write_tools,
+        }
+        requests = (
+            "Show me this repo.",
+            "Find the repository and summarize its details.",
+            "List the open issues in this repo.",
+            "What issues exist in this repository?",
+            "Create an issue in this repo about the bug.",
+        )
+        for message in requests:
+            with self.subTest(message=message):
+                selected = select_tools_for_request(None, message, allowed)
+                self.assertTrue(write_tools.isdisjoint(selected))
+
+    def test_github_file_and_branch_writes_require_explicit_intent(self):
+        allowed = {
+            "noviqx_github_get_repository",
+            "noviqx_github_create_file",
+            "noviqx_github_update_file",
+            "noviqx_github_create_branch",
+        }
+        cases = (
+            ("Please create a file in this repo.", "noviqx_github_create_file"),
+            ("Update the file in this repository.", "noviqx_github_update_file"),
+            ("Create a branch in this repo.", "noviqx_github_create_branch"),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                selected = select_tools_for_request(None, message, allowed)
+                self.assertIn(expected, selected)
+                self.assertTrue((set(allowed) - {
+                    "noviqx_github_get_repository", expected,
+                }).isdisjoint(selected))
+
+
     def test_request_scoping_never_grants_unallowed_github_tools(self):
         allowed = {"noviqx_github_get_repository"}
         requests = (
