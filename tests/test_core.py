@@ -1534,6 +1534,60 @@ class CoreTests(unittest.TestCase):
             ["MODEL_ANSWER_DELTA:single answer"],
         )
 
+    def test_cancelled_native_run_persists_terminal_state(self):
+        from types import SimpleNamespace
+
+        core = NovaCore.__new__(NovaCore)
+        core.execution_state = {
+            "last_run_state": {
+                "goal": "old goal",
+                "status": "running",
+                "completed": False,
+            }
+        }
+        events = []
+        core.status_callback = events.append
+        loop = SimpleNamespace(last_run_state={
+            "goal": "tool goal",
+            "status": "running",
+            "completed": False,
+            "unfinished_steps": ["write the file"],
+        })
+
+        core._record_cancelled_run("current user goal", loop=loop)
+
+        expected = {
+            "goal": "current user goal",
+            "status": "cancelled",
+            "completed": False,
+            "cancelled": True,
+            "unfinished_steps": ["write the file"],
+        }
+        self.assertEqual(core.execution_state["last_run_state"], expected)
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0].startswith("TASK_RUN_STATE:"))
+        import json
+        self.assertEqual(json.loads(events[0].split(":", 1)[1]), expected)
+
+    def test_cancelled_native_run_is_recorded_without_loop_state(self):
+        core = NovaCore.__new__(NovaCore)
+        core.execution_state = {"last_run_state": {"status": "running"}}
+        events = []
+        core.status_callback = events.append
+
+        core._record_cancelled_run("cancel before first loop result")
+
+        self.assertEqual(
+            core.execution_state["last_run_state"],
+            {
+                "goal": "cancel before first loop result",
+                "status": "cancelled",
+                "completed": False,
+                "cancelled": True,
+            },
+        )
+        self.assertEqual(len(events), 1)
+
     def test_model_thought_end_is_emitted_when_stream_raises(self):
         class ThinkingBrain:
             effort = "medium"
