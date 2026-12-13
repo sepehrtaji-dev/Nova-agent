@@ -72,6 +72,58 @@ class TerminalTool:
             raise ValueError(f"Working directory does not exist: {relative}")
         return target
 
+    def _validate_argument_paths(self, cmd_args, cwd, location):
+        """Reject command arguments that resolve outside the selected workspace.
+
+        This is a conservative path-boundary check, not an OS-level sandbox:
+        executable-specific ways to access files still require OS isolation.
+        """
+        location = (location or "projects").lower().strip()
+        if location == "desktop":
+            workspace = os.path.realpath(self.desktop_path)
+        elif location == "projects":
+            workspace = os.path.realpath(self.projects_path)
+        else:
+            return "Terminal error: invalid workspace."
+
+        for token in cmd_args[1:]:
+            candidates = [token]
+            if "=" in token:
+                candidates.append(token.split("=", 1)[1])
+            # Handle common attached option values, e.g. -I../../outside
+            # and -o/tmp/output, without interpreting ordinary option names
+            # such as --verbose as paths.
+            if token.startswith("-") and len(token) > 2:
+                for index in range(1, len(token) - 1):
+                    suffix = token[index + 1:]
+                    if suffix.startswith(("/", "\\\\", ".", "..")):
+                        candidates.append(suffix)
+
+            for candidate in candidates:
+                if not isinstance(candidate, str) or not candidate:
+                    continue
+                has_path_syntax = (
+                    "/" in candidate or "\\\\" in candidate
+                    or os.path.isabs(candidate) or ntpath.isabs(candidate)
+                    or candidate in {".", ".."}
+                )
+                if not has_path_syntax:
+                    continue
+                if os.path.isabs(candidate) or ntpath.isabs(candidate):
+                    resolved = os.path.realpath(candidate)
+                else:
+                    resolved = os.path.realpath(os.path.join(cwd, candidate))
+                try:
+                    inside = os.path.commonpath((workspace, resolved)) == workspace
+                except ValueError:
+                    inside = False
+                if not inside:
+                    return (
+                        "Terminal error: command arguments must stay inside "
+                        "the selected workspace."
+                    )
+        return None
+
     def _is_blocked(self, command):
         lower = command.lower().strip()
 
@@ -315,6 +367,10 @@ class TerminalTool:
 
             if not cmd_args:
                 return "Terminal error: command must be a non-empty string."
+
+            path_error = self._validate_argument_paths(cmd_args, cwd, location)
+            if path_error:
+                return path_error
 
             # On Windows, echo/dir/type/cd/copy/del are cmd.exe builtins with no
             # executable on PATH. shell=False cannot run them, and cmd.exe is
