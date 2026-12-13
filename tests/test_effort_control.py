@@ -82,6 +82,20 @@ class EffortAwareBrainTests(unittest.TestCase):
         })
         self.assertEqual(wrapped.effort, "max")
 
+    def test_failed_capability_probe_is_not_kept_as_wrapper_override(self):
+        backend = Mock(spec=OpenAICompatibleBrain)
+        backend.get_model_capabilities.return_value = capabilities(
+            ("low", "medium", "high")
+        )
+        wrapped = EffortAwareBrain(backend, "high")
+        wrapped.set_model_capabilities({
+            **capabilities(()),
+            "probe_error": "temporary endpoint failure",
+        })
+        backend.set_model_capabilities.assert_not_called()
+        self.assertTrue(wrapped.supports_thinking())
+        backend.get_model_capabilities.assert_called_once_with()
+
     def test_binary_thinking_uses_safe_native_default_without_erasing_preference(self):
         from model.ollama import OllamaBrain
 
