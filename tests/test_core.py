@@ -1475,5 +1475,56 @@ class CoreTests(unittest.TestCase):
                          ["completed", "superseded", "completed"])
         self.assertEqual(len(core.execution_state["verified_tools"]), 2)
 
+    def test_model_thought_end_is_emitted_when_stream_raises(self):
+        class ThinkingBrain:
+            effort = "medium"
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, **kwargs):
+                kwargs["on_thought_delta"]("working through the answer")
+                raise RuntimeError("provider disconnected")
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = ThinkingBrain()
+        core.thinking_enabled = True
+        events = []
+        core._status = events.append
+        core._check_cancelled = lambda: None
+
+        with self.assertRaisesRegex(RuntimeError, "provider disconnected"):
+            core._stream_answer("test prompt", "system")
+
+        self.assertIn("MODEL_THOUGHT_START", events)
+        self.assertEqual(events.count("MODEL_THOUGHT_END"), 1)
+
+    def test_model_thought_end_is_emitted_when_stream_is_cancelled(self):
+        from agent.core import GenerationCancelled
+
+        class ThinkingBrain:
+            effort = "medium"
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, **kwargs):
+                kwargs["on_thought_delta"]("working")
+                raise GenerationCancelled("stopped")
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = ThinkingBrain()
+        core.thinking_enabled = True
+        events = []
+        core._status = events.append
+        core._check_cancelled = lambda: None
+
+        with self.assertRaises(GenerationCancelled):
+            core._stream_answer("test prompt", "system")
+
+        self.assertIn("MODEL_THOUGHT_START", events)
+        self.assertEqual(events.count("MODEL_THOUGHT_END"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
