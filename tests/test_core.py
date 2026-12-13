@@ -1516,11 +1516,11 @@ class CoreTests(unittest.TestCase):
         core.brain = ThinkingBrain()
         core.thinking_enabled = True
         events = []
-        core._status = events.append
+        core.status_callback = events.append
         core._check_cancelled = lambda: None
 
         with self.assertRaises(GenerationCancelled):
-            core._stream_answer("test prompt", "system")
+            core._generate_with_native_thinking("test prompt", "system")
 
         self.assertIn("MODEL_THOUGHT_START", events)
         self.assertEqual(events.count("MODEL_THOUGHT_END"), 1)
