@@ -63,6 +63,9 @@ class EffortAwareBrain:
 
     def set_effort(self, effort):
         value = str(effort or "medium").strip().casefold()
+        # NovaCode is a product preset whose provider-native effort is high.
+        if value == "novacode":
+            value = "high"
         levels = supported_effort_levels(self.get_model_capabilities())
         if value == "off":
             self.effort = "off"
