@@ -301,5 +301,30 @@ class TerminalSecurityTests(unittest.TestCase):
                     kill_group.assert_called_once()
         self.assertEqual(process.calls, 2)  # initial poll plus bounded pipe drain
 
+
+    def test_timeout_message_uses_real_newlines(self):
+        from unittest.mock import patch
+
+        class FakeProcess:
+            pid = 12345
+            returncode = -9
+            def __init__(self):
+                self.killed = False
+            def communicate(self, input=None, timeout=None):
+                return ("", "")
+            def kill(self):
+                self.killed = True
+
+        process = FakeProcess()
+        with (
+            patch("tools.terminal.subprocess.Popen", return_value=process),
+            patch("tools.terminal.time.monotonic", side_effect=[0.0, 21.0]),
+        ):
+            result = self.tool.run({"command": "python --version", "location": "projects"})
+
+        self.assertTrue(process.killed)
+        self.assertIn("STATUS: ERROR\nTerminal command timed out", result)
+        self.assertNotIn(r"STATUS: ERROR\nTerminal", result)
+
 if __name__ == "__main__":
     unittest.main()

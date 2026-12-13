@@ -6,6 +6,7 @@ tool loop and surfaced as "the tool interaction failed: ResponseError:
 (status code: 503)".
 """
 import os
+import socket
 import subprocess
 import sys
 import unittest
@@ -217,8 +218,12 @@ class LoopbackProxyBypassTests(unittest.TestCase):
                 os.environ["NO_PROXY"],
                 "internal.corp.example,localhost,127.0.0.1,::1",
             )
-            # The user's own entries are preserved and both casings patched.
-            self.assertEqual(os.environ["no_proxy"], "localhost,127.0.0.1,::1")
+            # POSIX keeps the two keys distinct; Windows exposes them as
+            # aliases of one case-insensitive environment variable.
+            if os.name == "nt":
+                self.assertEqual(os.environ["no_proxy"], os.environ["NO_PROXY"])
+            else:
+                self.assertEqual(os.environ["no_proxy"], "localhost,127.0.0.1,::1")
 
     def test_bypass_is_idempotent(self):
         from model.ollama import _ensure_loopback_bypasses_proxy
@@ -248,18 +253,28 @@ class LocalServerWithDeadProxyEndToEndTests(unittest.TestCase):
     local server, in the plain and the streaming path alike."""
 
     def test_local_chat_reaches_ollama_despite_dead_proxy_env(self):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM):
+                pass
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 10106:
+                self.skipTest("Windows Winsock provider is unavailable in this environment")
+            raise
         repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         child = os.path.join(os.path.dirname(os.path.abspath(__file__)), "e2e_proxy_bypass_child.py")
-        env = {
+        # Preserve the Windows process environment (notably SYSTEMROOT and
+        # PATH, which Winsock needs to load its provider DLLs) while replacing
+        # proxy variables for this isolated child process.
+        env = os.environ.copy()
+        env.update({
             "HTTP_PROXY": "http://127.0.0.1:1",
             "HTTPS_PROXY": "http://127.0.0.1:1",
             "http_proxy": "http://127.0.0.1:1",
-            "HOME": os.environ.get("HOME", ""),
-            "LANG": "C.UTF-8",
+            "https_proxy": "http://127.0.0.1:1",
             "PYTHONIOENCODING": "utf-8",
-        }
-        env.pop("NO_PROXY", None)
-        env.pop("no_proxy", None)
+        })
+        for name in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
+            env.pop(name, None)
         proc = subprocess.run(
             [sys.executable, child, repo],
             env=env,

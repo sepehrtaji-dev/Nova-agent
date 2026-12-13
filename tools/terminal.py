@@ -474,8 +474,8 @@ class TerminalTool:
                 if cancelled:
                     raise GenerationCancelled("Generation stopped by user.")
                 return (
-                    "STATUS: ERROR\\n"
-                    "Terminal command timed out after 20 seconds.\\n"
+                    "STATUS: ERROR\n"
+                    "Terminal command timed out after 20 seconds.\n"
                     "If the program is interactive, provide test input "
                     "through the terminal input field instead of waiting "
                     "for interactive user input."

@@ -63,10 +63,12 @@ class TestNoviqXAuth(unittest.TestCase):
         self.assertEqual(claims["exp"], self.now + 480)
 
     def test_missing_configuration_fails_clearly(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "integrations.noviqx.settings.load_settings", return_value={},
+        ):
             auth = GitHubAppAuth()
-        with self.assertRaises(NoviqXConfigurationError):
-            auth.create_app_jwt()
+            with self.assertRaises(NoviqXConfigurationError):
+                auth.create_app_jwt()
 
     def test_settings_saved_after_client_creation_are_loaded_without_restart(self):
         expiry = datetime.fromtimestamp(
