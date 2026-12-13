@@ -167,5 +167,53 @@ class AnthropicBrainTests(unittest.TestCase):
             self.assertEqual(backend_kind(brain), "remote")
 
 
+    def test_streamed_tool_turn_reconstructs_text_and_native_tool_use(self):
+        class FakeResponse:
+            def __init__(self):
+                events = [
+                    {"type": "content_block_start", "index": 0,
+                     "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0,
+                     "delta": {"type": "text_delta", "text": "Inspecting."}},
+                    {"type": "content_block_start", "index": 1,
+                     "content_block": {"type": "tool_use", "id": "toolu_stream",
+                                      "name": "read_file", "input": {}}},
+                    {"type": "content_block_delta", "index": 1,
+                     "delta": {"type": "input_json_delta",
+                               "partial_json": '{"path":"README.md"}'}},
+                    {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+                ]
+                self.lines = iter([
+                    ("data: " + json.dumps(event) + "\\n").encode()
+                    for event in events
+                ])
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def readline(self):
+                return next(self.lines, b"")
+
+        tokens = []
+        with mock.patch("model.anthropic.urllib.request.urlopen",
+                        return_value=FakeResponse()) as urlopen:
+            result = self.brain.generate_tool_turn_stream(
+                messages=[{"role": "user", "content": "Read README."}],
+                tools=[{"type": "function", "function": {
+                    "name": "read_file", "parameters": {"type": "object"}
+                }}],
+                on_token=tokens.append,
+            )
+        self.assertTrue(urlopen.call_args.kwargs["timeout"] >= 1)
+        self.assertEqual(tokens, ["Inspecting."])
+        self.assertEqual(result["content"], "Inspecting.")
+        self.assertEqual(result["finish_reason"], "tool_calls")
+        self.assertEqual(result["tool_calls"][0]["id"], "toolu_stream")
+        self.assertEqual(
+            json.loads(result["tool_calls"][0]["function"]["arguments"]),
+            {"path": "README.md"},
+        )
+        self.assertEqual(result["provider_content"][1]["input"], {"path": "README.md"})
+
 if __name__ == "__main__":
     unittest.main()
