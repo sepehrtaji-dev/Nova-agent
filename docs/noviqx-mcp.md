@@ -44,6 +44,22 @@ python -m integrations.noviqx.mcp_server
 Configure an MCP client to launch this command from the Nova repository root.
 The server uses stdio; do not launch it in shared network mode.
 
+High-impact operations are denied by default, even when present in the operation
+catalogue. To enable a specific operation, the MCP server operator must set an
+exact comma-separated allowlist in the server process environment. For example,
+enable merge and release creation only:
+
+```powershell
+$env:NOVIQX_MCP_ALLOWED_HIGH_IMPACT_OPERATIONS = "merge_pull_request,create_release"
+```
+
+Supported high-impact names are `merge_pull_request`, `create_release`,
+`dispatch_workflow`, `rerun_workflow`, `cancel_workflow_run`,
+`submit_pull_request_review`, `create_pull_request_review_comment`,
+`create_issue_comment`, and `delete_file`. Omitted operations remain blocked;
+there is no wildcard. This is an operator-level capability gate, not a
+substitute for the user's explicit approval of each action.
+
 ## Nova ToolRegistry integration
 
 Nova registers 57 NoviqX-backed tools in `config/tools.json` (the PyJWT dependency is part of the core requirements):
