@@ -83,7 +83,7 @@ class EffortAwareBrainTests(unittest.TestCase):
         self.assertEqual(wrapped.effort, "max")
 
     def test_failed_capability_probe_is_not_kept_as_wrapper_override(self):
-        backend = Mock(spec=OpenAICompatibleBrain)
+        backend = Mock()
         backend.get_model_capabilities.return_value = capabilities(
             ("low", "medium", "high")
         )
