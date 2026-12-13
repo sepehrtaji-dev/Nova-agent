@@ -253,12 +253,12 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
             previous_assistant = str(previous_item.get("content", "")).casefold()
             previous_user = str(request_item.get("content", "")).casefold()
             asked_confirmation = bool(re.search(
-                r"\\b(?:should i|would you like me to|want me to|shall i|"
-                r"do you want me to|say yes|confirm|go ahead|proceed)\\b",
+                r"\b(?:should i|would you like me to|want me to|shall i|"
+                r"do you want me to|say yes|confirm|go ahead|proceed)\b",
                 previous_assistant,
             ))
             prior_github = bool(re.search(
-                r"\\b(?:github|noviqx|repository|repositories|repo|pull requests?|prs?|issues?)\\b",
+                r"\b(?:github|noviqx|repository|repositories|repo|pull requests?|prs?|issues?)\b",
                 previous_user,
             ))
             github_request = asked_confirmation and prior_github
