@@ -22,22 +22,50 @@ from agent.cancellation import GenerationCancelled
 
 
 def _iter_stream_lines(response, cancel_event, timeout):
-    """Read SSE lines without timing out a buffered socket file mid-read.
+    """Read SSE lines on a daemon reader so cancellation never waits on readline().
 
-    urllib's HTTPResponse wraps the socket in a buffered reader. Changing the
-    underlying socket to a short polling timeout and then calling readline()
-    can permanently invalidate that reader (Python raises
-    "cannot read from timed out object" on the next read). Keep the socket's
-    configured request timeout instead; the agent runs on a worker thread, so
-    the GUI remains responsive, and cancellation is checked between SSE lines.
+    HTTPResponse.readline() can block until the socket's inactivity timeout.
+    Keep that blocking read off the agent thread: the consumer polls for
+    cancellation, closes the response, and returns immediately.
     """
+    import queue
+    import threading
+
+    events = queue.Queue(maxsize=256)
+    finished = object()
+
+    def read_lines():
+        try:
+            while True:
+                line = response.readline()
+                if not line:
+                    break
+                events.put((True, line))
+        except BaseException as exc:
+            events.put((False, exc))
+        finally:
+            events.put((True, finished))
+
+    reader = threading.Thread(
+        target=read_lines, name="nova-sse-reader", daemon=True
+    )
+    reader.start()
     while True:
         if cancel_event is not None and cancel_event.is_set():
+            try:
+                response.close()
+            except Exception:
+                pass
             raise GenerationCancelled("Generation stopped by user.")
-        line = response.readline()
-        if not line:
+        try:
+            ok, value = events.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if value is finished:
             break
-        yield line
+        if not ok:
+            raise value
+        yield value
 
 
 _DEFAULT_SYSTEM_PROMPT = (
