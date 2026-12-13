@@ -5,6 +5,8 @@ import ssl
 import ipaddress
 import socket
 import json
+import threading
+from agent.cancellation import GenerationCancelled, raise_if_cancelled
 import re
 import urllib.parse
 import urllib.error
@@ -457,7 +459,7 @@ class WebSearchTool:
         """Reject local/private destinations before making outbound requests."""
         return self._resolve_public_url(url)[0]
 
-    def fetch(self, input_data):
+    def fetch(self, input_data, cancel_event=None):
         """Input object: {"url": "https://public.example/path"}. Fetches bounded readable text from a public HTTP/HTTPS page; private/local destinations are rejected."""
         if isinstance(input_data, dict):
             url = input_data.get("url", "")
@@ -474,9 +476,11 @@ class WebSearchTool:
         if not isinstance(url, str) or not url.strip():
             return "WEB_FETCH_ERROR: A URL is required."
 
+        raise_if_cancelled(cancel_event)
         pinned_addresses = {}
 
         def pin_url(candidate):
+            raise_if_cancelled(cancel_event)
             clean_url, hostname, addresses = self._resolve_public_url(candidate)
             # Use a resolved address for the actual socket, rather than allowing
             # urllib/libcurl to resolve the hostname a second time (DNS rebinding).
@@ -490,6 +494,7 @@ class WebSearchTool:
 
         class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
+                raise_if_cancelled(cancel_event)
                 absolute = urllib.parse.urljoin(req.full_url, newurl)
                 pin_url(absolute)
                 return super().redirect_request(req, fp, code, msg, headers, absolute)
@@ -573,8 +578,34 @@ class WebSearchTool:
             PinnedHTTPHandler,
             PinnedHTTPSHandler,
         )
+        response_holder = {}
+        watcher_stop = threading.Event()
+
+        def close_response_when_cancelled():
+            # Closing the active response interrupts a blocked socket read.
+            while not watcher_stop.wait(0.05):
+                if cancel_event is not None and cancel_event.is_set():
+                    response = response_holder.get("response")
+                    if response is not None:
+                        try:
+                            response.close()
+                        except Exception:
+                            pass
+                    return
+
+        watcher = None
+        if cancel_event is not None:
+            watcher = threading.Thread(
+                target=close_response_when_cancelled,
+                name="NovaWebFetchCancel",
+                daemon=True,
+            )
+            watcher.start()
         try:
+            raise_if_cancelled(cancel_event)
             with opener.open(request, timeout=15) as response:
+                response_holder["response"] = response
+                raise_if_cancelled(cancel_event)
                 content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type and not (
                     content_type.startswith("text/")
@@ -582,12 +613,20 @@ class WebSearchTool:
                 ):
                     return f"WEB_FETCH_ERROR: Unsupported content type: {content_type or 'unknown'}"
                 raw = response.read(1_000_001)
+                raise_if_cancelled(cancel_event)
                 if len(raw) > 1_000_000:
                     return "WEB_FETCH_ERROR: Page exceeds the 1 MB response limit."
                 final_url = response.geturl()
                 self._validate_public_url(final_url)
+        except GenerationCancelled:
+            raise
         except Exception as exc:
+            raise_if_cancelled(cancel_event)
             return f"WEB_FETCH_ERROR: {type(exc).__name__}: {exc}"
+        finally:
+            watcher_stop.set()
+            if watcher is not None:
+                watcher.join(timeout=0.2)
 
         charset = "utf-8"
         try:
