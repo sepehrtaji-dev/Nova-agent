@@ -249,7 +249,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
     def test_merge_tool_requires_explicit_affirmative_merge_intent(self):
         allowed = {"noviqx_github_get_pull_request", "noviqx_github_merge_pull_request"}
         negative_requests = (
-            "Don't merge.",
+            "On GitHub, don't merge.",
             "Do not merge the pull request.",
             "Never merge this PR.",
             "Please don't merge PR #42; only inspect it.",
@@ -264,7 +264,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         positive_requests = (
             "Merge the pull request.",
             "Please merge PR #42.",
-            "Merge it.",
+            "On GitHub, merge it.",
             "Merge this PR after checking CI.",
         )
         for message in positive_requests:
