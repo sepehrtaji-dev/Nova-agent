@@ -25,6 +25,15 @@ class EffortAwareBrainTests(unittest.TestCase):
         wrapped.set_effort("medium")
         return backend, wrapped
 
+    def test_novacode_preset_maps_to_high_when_supported(self):
+        backend, wrapped = self.make_remote(("low", "medium", "high"))
+        wrapped.set_effort("novacode")
+        self.assertEqual(wrapped.effort, "high")
+        wrapped.generate("hi")
+        self.assertEqual(
+            backend.generate.call_args.kwargs["options"]["reasoning_effort"], "high"
+        )
+
     def test_remote_medium_sends_the_advertised_reasoning_effort(self):
         backend, wrapped = self.make_remote()
         wrapped.set_effort("medium")
