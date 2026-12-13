@@ -1623,7 +1623,9 @@ class NovaCore:
         from agent.tool_awareness import render_for_prompt, select_tools_for_request
         session_allowed = set(self._allowed_tools())
         # Request-scoped matching may only narrow session permissions, never widen them.
-        allowed = select_tools_for_request(self, message, session_allowed) & session_allowed
+        allowed = select_tools_for_request(
+            self, message, session_allowed, conversation_history=self._native_history()
+        ) & session_allowed
         state = getattr(self, "execution_state", None)
         if isinstance(state, dict):
             state["last_run_state"] = {
