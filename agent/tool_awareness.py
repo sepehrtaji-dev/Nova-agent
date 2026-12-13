@@ -228,6 +228,12 @@ def select_tools_for_request(core, message, allowed_tools):
         return allowed - github_names
 
     selected = allowed - github_names
+
+    def add_if_allowed(name):
+        """Never let request matching grant a capability the session lacks."""
+        if name in allowed:
+            selected.add(name)
+
     base = {
         "get_repository", "search_repositories", "search_code", "list_branches", "get_branch",
         "list_commits", "get_commit", "list_tags", "compare_commits", "get_tree",
@@ -236,22 +242,22 @@ def select_tools_for_request(core, message, allowed_tools):
     selected |= {f"noviqx_github_{name}" for name in base} & github_names
 
     if re.search(r"\b(?:account|connected|installation|identity|who am i|permissions)\b", text):
-        selected.add("get_me")
+        add_if_allowed("get_me")
 
     if re.search(r"\b(?:issue|issues|ticket|label|labels|milestone|assignee|comment)\b", text):
         group = {"list_issues", "get_issue", "list_issue_comments", "list_labels", "list_milestones"}
         selected |= {f"noviqx_github_{name}" for name in group} & github_names
         if re.search(r"\b(?:create|open|file|raise)\b[^.!?\n]{0,40}\b(?:issue|ticket)\b", text):
-            selected.add("noviqx_github_create_issue")
+            add_if_allowed("noviqx_github_create_issue")
         if re.search(r"\b(?:update|edit|close|reopen|assign|label)\b", text):
             selected |= {
                 "noviqx_github_update_issue", "noviqx_github_add_issue_labels",
                 "noviqx_github_add_issue_assignees",
             } & github_names
         if re.search(r"\b(?:comment|reply|respond)\b", text):
-            selected.add("noviqx_github_create_issue_comment")
+            add_if_allowed("noviqx_github_create_issue_comment")
         if re.search(r"\bcreate\b[^.!?\n]{0,40}\bmilestone\b", text):
-            selected.add("noviqx_github_create_milestone")
+            add_if_allowed("noviqx_github_create_milestone")
 
     if re.search(r"\b(?:pull request|pull requests|\bpr\b|review|diff|merge)\b", text):
         read_group = {
@@ -261,16 +267,16 @@ def select_tools_for_request(core, message, allowed_tools):
         }
         selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
         if re.search(r"\b(?:create|open|draft)\b[^.!?\n]{0,40}\b(?:pull request|pr)\b", text):
-            selected.add("noviqx_github_create_pull_request")
+            add_if_allowed("noviqx_github_create_pull_request")
         if re.search(r"\b(?:update|edit|retarget)\b[^.!?\n]{0,40}\b(?:pull request|pr)\b", text):
-            selected.add("noviqx_github_update_pull_request")
+            add_if_allowed("noviqx_github_update_pull_request")
         if re.search(r"\b(?:submit review|approve|request changes|comment on (?:the )?(?:pull request|pr))\b", text):
             selected |= {
                 "noviqx_github_submit_pull_request_review",
                 "noviqx_github_create_pull_request_review_comment",
             } & github_names
         if re.search(r"\bmerge\b[^.!?\n]{0,30}\b(?:pull request|pr)\b|\bmerge\b", text):
-            selected.add("noviqx_github_merge_pull_request")
+            add_if_allowed("noviqx_github_merge_pull_request")
 
     if re.search(r"\b(?:actions|workflow|workflows|ci|pipeline|build|job|jobs|rerun|dispatch|cancel)\b", text):
         read_group = {
@@ -280,18 +286,18 @@ def select_tools_for_request(core, message, allowed_tools):
         }
         selected |= {f"noviqx_github_{name}" for name in read_group} & github_names
         if re.search(r"\brerun\b", text):
-            selected.add("noviqx_github_rerun_workflow")
+            add_if_allowed("noviqx_github_rerun_workflow")
         if re.search(r"\bcancel\b[^.!?\n]{0,40}\b(?:workflow|run|job)\b", text):
-            selected.add("noviqx_github_cancel_workflow_run")
+            add_if_allowed("noviqx_github_cancel_workflow_run")
         if re.search(r"\bdispatch\b", text):
-            selected.add("noviqx_github_dispatch_workflow")
+            add_if_allowed("noviqx_github_dispatch_workflow")
 
     if re.search(r"\b(?:release|releases|publish|version tag)\b", text):
         selected |= {
             "noviqx_github_list_releases", "noviqx_github_get_latest_release",
         } & github_names
         if re.search(r"\b(?:create|publish)\b[^.!?\n]{0,40}\brelease\b", text):
-            selected.add("noviqx_github_create_release")
+            add_if_allowed("noviqx_github_create_release")
 
     if re.search(r"\b(?:security|vulnerabilit|dependabot|secret scanning|code scanning)\b", text):
         group = {
@@ -301,8 +307,8 @@ def select_tools_for_request(core, message, allowed_tools):
         selected |= {f"noviqx_github_{name}" for name in group} & github_names
 
     if re.search(r"\b(?:collaborator|collaborators|team members|access permissions)\b", text):
-        selected.add("noviqx_github_list_repository_collaborators")
+        add_if_allowed("noviqx_github_list_repository_collaborators")
 
     if re.search(r"\bdelete\b[^.!?\n]{0,40}\bfile\b", text):
-        selected.add("noviqx_github_delete_file")
+        add_if_allowed("noviqx_github_delete_file")
     return selected
