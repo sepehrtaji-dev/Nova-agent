@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.error
 import urllib.request
 import unicodedata
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 
 
 class WebSearchTool:
