@@ -126,37 +126,38 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertEqual(answers, ["Final answer."])
         self.assertEqual(thoughts, ["The model is checking the request."])
 
-    def test_standard_stream_streams_raw_thinking_live_when_no_labelled_summary(self):
-        """A reasoning model with only raw thinking fills the panel live.
-
-        Without this, the panel stayed empty for the whole thinking phase and
-        only filled (via a separate post-hoc summary) at the end — the freeze
-        the user reported. When a chunk carries raw thinking but no labelled
-        thinking_summary, stream that thinking live.
-        """
+    def test_standard_stream_summarizes_raw_thinking_without_exposing_trace(self):
+        """Only a public summary may reach the UI when Ollama omits one."""
         brain = OllamaBrain(model="gemma4:latest")
         chunks = [
-            Chunk(Message(thinking="Working through the greeting.")),
-            Chunk(Message(thinking="Deciding to be warm.")),
+            Chunk(Message(thinking="PRIVATE TRACE A")),
+            Chunk(Message(thinking="PRIVATE TRACE B")),
             Chunk(Message(content="Hi there!")),
         ]
         thoughts = []
         answers = []
+
+        def summarize(prompt, trace, on_summary):
+            self.assertEqual(prompt, "hi")
+            self.assertEqual(trace, "PRIVATE TRACE APRIVATE TRACE B")
+            on_summary("A concise greeting is appropriate.")
+
         with (
             patch("model.ollama.ollama.show", return_value={
                 "thinking": {"values": [False, True], "default": True},
                 "capabilities": ["completion", "thinking"],
             }),
             patch("model.ollama.ollama.chat", return_value=iter(chunks)) as chat,
+            patch.object(brain, "_summarize_thinking", side_effect=summarize) as summarizer,
         ):
             result = brain.generate_stream(
                 "hi", answers.append, system_prompt="Nova",
                 on_thought_delta=thoughts.append, think=True,
             )
         self.assertIs(chat.call_args.kwargs["think"], True)
-        # Raw thinking streamed live, in order — not buffered for a post-hoc
-        # summary that would only arrive after a second blocking generation.
-        self.assertEqual(thoughts, ["Working through the greeting.", "Deciding to be warm."])
+        summarizer.assert_called_once()
+        self.assertEqual(thoughts, ["A concise greeting is appropriate."])
+        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
         self.assertEqual(answers, ["Hi there!"])
         self.assertEqual(result, "Hi there!")
 
@@ -241,37 +242,43 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertEqual(result, "Final answer.")
 
 
-    def test_tool_turn_streams_thinking_live_and_never_runs_a_blocking_summarizer(self):
-        """The tool-call path must not freeze for a second inference per round.
-
-        generate_tool_turn_stream used to hold the thinking back and, after the
-        stream ended, call generate() again just to summarize it. That extra
-        blocking call was the multi-second freeze and left the panel empty
-        until the round was already over.
-        """
+    def test_tool_turn_summarizes_raw_thinking_without_exposing_trace(self):
+        """Tool-call turns retain raw context internally but publish a summary."""
         brain = OllamaBrain(model="gemma4:latest")
         chunks = [
-            Chunk(Message(thinking="Checking which file to read.")),
-            Chunk(Message(thinking="I should list the folder first.")),
+            Chunk(Message(thinking="PRIVATE TRACE A")),
+            Chunk(Message(thinking="PRIVATE TRACE B")),
             Chunk(Message(tool_calls=[{"function": {"name": "list_files", "arguments": {}}}])),
         ]
         thoughts = []
+
+        def summarize(prompt, trace, on_summary):
+            self.assertEqual(prompt, "look around")
+            self.assertEqual(trace, "PRIVATE TRACE APRIVATE TRACE B")
+            on_summary("The next step is to inspect the project files.")
+
         with (
             patch("model.ollama.ollama.show", return_value={
                 "thinking": {"values": [False, True], "default": True},
                 "capabilities": ["completion", "thinking"],
             }),
             patch("model.ollama.ollama.chat", return_value=iter(chunks)) as chat,
-            patch.object(OllamaBrain, "generate", side_effect=AssertionError("blocking summarizer ran")),
+            patch.object(brain, "_summarize_thinking", side_effect=summarize) as summarizer,
         ):
             result = brain.generate_tool_turn_stream(
                 [{"role": "user", "content": "look around"}], [],
                 think=True, on_thought_delta=thoughts.append,
             )
         self.assertEqual(chat.call_count, 1)
-        self.assertEqual(thoughts, ["Checking which file to read.", "I should list the folder first."])
+        summarizer.assert_called_once()
+        self.assertEqual(thoughts, ["The next step is to inspect the project files."])
+        self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
+        self.assertEqual(result["thinking"], "PRIVATE TRACE APRIVATE TRACE B")
+        self.assertEqual(
+            result["reasoning_summary"],
+            "The next step is to inspect the project files.",
+        )
         self.assertEqual(len(result["tool_calls"]), 1)
-        self.assertIn("list the folder", result["reasoning_summary"])
 
     def test_tool_turn_retries_without_think_when_server_rejects_it(self):
         brain = OllamaBrain(model="plain-model")
