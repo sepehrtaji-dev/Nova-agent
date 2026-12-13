@@ -254,7 +254,7 @@ class NoviqXAgentOperationTests(unittest.TestCase):
             "Never merge this PR.",
             "Please don't merge PR #42; only inspect it.",
             "I do not want you to merge it.",
-            "The word merge appears in this discussion.",
+            "The word merge appears in this GitHub discussion.",
         )
         for message in negative_requests:
             with self.subTest(message=message):
