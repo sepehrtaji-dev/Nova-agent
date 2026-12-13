@@ -32,6 +32,50 @@ class WebFetchSafetyTests(unittest.TestCase):
         result = self.tool.fetch({"url": "http://127.0.0.1/"})
         self.assertTrue(result.startswith("WEB_FETCH_ERROR:"))
 
+    def test_html_extractor_preserves_content_inside_forms(self):
+        html = """
+            <html><body>
+              <form id="aspnetForm">
+                <input type="hidden" name="__VIEWSTATE" value="x">
+                <h1>Account overview</h1>
+                <div>Important WebForms page content</div>
+              </form>
+            </body></html>
+        """
+        text = self.tool._extract_html_text(html)
+        self.assertIn("Account overview", text)
+        self.assertIn("Important WebForms page content", text)
+
+    def test_html_extractor_still_omits_well_formed_navigation(self):
+        html = """
+            <nav>Navigation links</nav>
+            <main><h1>Article title</h1><p>Article body</p></main>
+            <aside>Related links</aside>
+            <footer>Footer links</footer>
+        """
+        text = self.tool._extract_html_text(html)
+        self.assertNotIn("Navigation links", text)
+        self.assertNotIn("Related links", text)
+        self.assertNotIn("Footer links", text)
+        self.assertIn("Article title", text)
+        self.assertIn("Article body", text)
+
+    def test_html_extractor_recovers_content_after_unclosed_navigation(self):
+        html = """
+            <nav>Broken navigation
+            <main><h1>Main page title</h1><p>Visible page content</p></main>
+        """
+        text = self.tool._extract_html_text(html)
+        self.assertIn("Main page title", text)
+        self.assertIn("Visible page content", text)
+
+    def test_html_extractor_recovers_content_after_unclosed_aside_and_footer(self):
+        for tag in ("aside", "footer"):
+            with self.subTest(tag=tag):
+                html = f"<{tag}>Broken wrapper <main><p>Page content after {tag}</p></main>"
+                text = self.tool._extract_html_text(html)
+                self.assertIn(f"Page content after {tag}", text)
+
     def test_verifier_rejects_empty_or_malformed_fetch_result(self):
         verifier = Verifier(tools=None)
         result = verifier.verify("web_fetch", {"url": "https://example.com"}, "WEB_FETCH_SUCCESS")
