@@ -199,6 +199,15 @@ class TerminalSecurityTests(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertIn("must stay inside", result)
 
+    def test_run_rejects_parent_traversal_before_spawning_process(self):
+        import sys
+
+        result = self.tool.run({
+            "command": '"' + sys.executable + '" ../../outside.py',
+            "location": "projects",
+        })
+        self.assertIn("arguments must stay inside", result)
+
     def test_command_arguments_may_reference_paths_inside_workspace(self):
         import os
 
