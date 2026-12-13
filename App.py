@@ -24,8 +24,8 @@ from integrations.noviqx.settings import (
     save_settings as save_noviqx_settings,
 )
 
-from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QTimer, Signal, QSize, QThread, QPropertyAnimation, QEasingCurve, Property
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPainterPath, QRadialGradient, QTextCursor, QTextOption
+from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QTimer, Signal, QSize, QThread, QPropertyAnimation, QEasingCurve, Property, QUrl
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPainterPath, QRadialGradient, QTextCursor, QTextOption, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -297,7 +297,11 @@ class CodeBlock(QFrame):
 class MarkdownLabel(QTextBrowser):
     def __init__(self, text, font_size=16, parent=None):
         super().__init__(parent)
-        self.setOpenExternalLinks(True)
+        # Never let QTextBrowser dispatch model/web-provided hrefs directly.
+        # All clickable links pass through the strict scheme/host gate below.
+        self.setOpenExternalLinks(False)
+        self.setOpenLinks(False)
+        self.anchorClicked.connect(self._open_safe_link)
         self.setFrameShape(QFrame.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -338,6 +342,22 @@ class MarkdownLabel(QTextBrowser):
         # Wait until the parent chat layout assigns the real viewport width.
         # Measuring at QTextBrowser's tiny default width clips long replies.
         self._schedule_height_update()
+
+    @staticmethod
+    def _is_safe_external_url(url):
+        """Allow only absolute HTTP(S) links; reject local and active-content schemes."""
+        if not isinstance(url, QUrl) or not url.isValid():
+            return False
+        if url.scheme().casefold() not in {"http", "https"}:
+            return False
+        if not url.host().strip() or url.userInfo():
+            return False
+        return True
+
+    def _open_safe_link(self, url):
+        if not self._is_safe_external_url(url):
+            return False
+        return QDesktopServices.openUrl(url)
 
     def _schedule_height_update(self):
         if self._height_update_pending:
