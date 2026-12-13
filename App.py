@@ -465,7 +465,7 @@ class TaskPlanWidget(QFrame):
             in {"completed", "complete", "done", "verified"}
             for step in steps
         )
-        for index, step in enumerate(steps[:10], 1):
+        for index, step in enumerate(steps, 1):
             status = str(step.get("status", "pending") or "pending").casefold()
             done = status in {"completed", "complete", "done", "verified"}
             failed = status in {"failed", "error"}
@@ -480,11 +480,6 @@ class TaskPlanWidget(QFrame):
             label.setWordWrap(True)
             label.setStyleSheet(f"color: {color if done or failed or running else TEXT}; font-size: 11px; border: none; background: transparent;")
             self._steps.addWidget(label)
-        if len(steps) > 10:
-            more = QLabel(f"+ {len(steps) - 10} more steps")
-            more.setTextFormat(Qt.PlainText)
-            more.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
-            self._steps.addWidget(more)
         self._progress.setText(f"{completed} / {len(steps)} completed")
         self.setVisible(bool(steps))
 
