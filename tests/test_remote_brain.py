@@ -184,7 +184,7 @@ class RemoteBrainTests(unittest.TestCase):
                         messages=[{"role": "user", "content": "tool turn"}],
                         tools=[],
                     )
-        self.assertEqual(normal_chat.call_args.kwargs["options"]["num_ctx"], 8192)
+        self.assertEqual(normal_chat.call_args.args[0]["options"]["num_ctx"], 8192)
         self.assertEqual(tool_chat.call_args.kwargs["options"]["num_ctx"], 8192)
 
     def test_ollama_native_tool_turn_uses_tool_name_for_tool_results(self):
