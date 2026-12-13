@@ -283,13 +283,21 @@ class TerminalSecurityTests(unittest.TestCase):
 
         process = FakeProcess()
         with mock.patch("tools.terminal.subprocess.Popen", return_value=process):
-            with mock.patch("tools.terminal.os.name", "nt"):
+            if __import__("os").name == "nt":
                 with self.assertRaises(GenerationCancelled):
                     self.tool.run(
                         {"command": "python --version", "location": "projects"},
                         cancel_event=event,
                     )
-        self.assertTrue(process.killed)
+                self.assertTrue(process.killed)
+            else:
+                with mock.patch("tools.terminal.os.killpg") as kill_group:
+                    with self.assertRaises(GenerationCancelled):
+                        self.tool.run(
+                            {"command": "python --version", "location": "projects"},
+                            cancel_event=event,
+                        )
+                kill_group.assert_called_once()
         self.assertEqual(process.calls, 1)
 
 if __name__ == "__main__":
