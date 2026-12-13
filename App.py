@@ -828,10 +828,10 @@ class AgentWorker(QThread):
         self.subagent_approval_requested.emit(
             self, request_id, str(task or "")[:1200], list(capabilities or [])
         )
+        deadline = time.monotonic() + 120.0
         while not request["event"].wait(0.1):
-            if self.cancel_event.is_set():
-                request["response"] = {"approved": False, "capabilities": []}
-                request["event"].set()
+            if self.cancel_event.is_set() or time.monotonic() >= deadline:
+                self.resolve_subagent_approval(request_id, False, [])
         with self._approval_lock:
             self._pending_approvals.pop(request_id, None)
         return request["response"] or {"approved": False, "capabilities": []}
