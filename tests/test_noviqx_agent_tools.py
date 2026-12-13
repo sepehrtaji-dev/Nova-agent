@@ -107,6 +107,67 @@ class NoviqXAgentOperationTests(unittest.TestCase):
         )
         self.assertIn("recursive=1", calls[0].full_url)
 
+    def test_workflow_id_accepts_numeric_ids_and_filename_slugs(self):
+        calls = []
+
+        def opener(request, timeout):
+            calls.append(request)
+            return Response({"id": 123})
+
+        client = NoviqXGitHub(auth=FakeAuth(), opener=opener)
+        client.execute_agent_operation("get_workflow", {"repo": "owner/repo", "workflow_id": 123})
+        client.execute_agent_operation("get_workflow", {"repo": "owner/repo", "workflow_id": "ci.yml"})
+        self.assertTrue(calls[0].full_url.endswith("/actions/workflows/123"))
+        self.assertTrue(calls[1].full_url.endswith("/actions/workflows/ci.yml"))
+
+    def test_workflow_id_rejects_booleans_and_non_positive_numbers(self):
+        client = NoviqXGitHub(auth=FakeAuth(), opener=lambda *_: self.fail("no request expected"))
+        for workflow_id in (True, False, 0, -1, "", "   ", None):
+            with self.subTest(workflow_id=workflow_id):
+                with self.assertRaises(ValueError):
+                    client.execute_agent_operation(
+                        "get_workflow", {"repo": "owner/repo", "workflow_id": workflow_id}
+                    )
+
+    def test_recursive_false_is_sent_as_literal_false(self):
+        calls = []
+
+        def opener(request, timeout):
+            calls.append(request)
+            return Response({"tree": []})
+
+        client = NoviqXGitHub(auth=FakeAuth(), opener=opener)
+        client.execute_agent_operation(
+            "get_tree", {"repo": "owner/repo", "tree_sha": "abc1234", "recursive": False}
+        )
+        self.assertIn("recursive=false", calls[0].full_url)
+        self.assertNotIn("recursive=0", calls[0].full_url)
+
+    def test_state_enums_are_scoped_to_the_github_operation(self):
+        client = NoviqXGitHub(auth=FakeAuth(), opener=lambda *_: Response([]))
+        invalid_cases = (
+            ("list_pull_requests", {"repo": "owner/repo", "state": "fixed"}),
+            ("list_dependabot_alerts", {"repo": "owner/repo", "state": "closed"}),
+            ("list_code_scanning_alerts", {"repo": "owner/repo", "state": "resolved"}),
+            ("list_secret_scanning_alerts", {"repo": "owner/repo", "state": "dismissed"}),
+            ("update_pull_request", {"repo": "owner/repo", "number": 1, "state": "all"}),
+            ("create_milestone", {"repo": "owner/repo", "title": "Milestone", "state": "all"}),
+        )
+        for operation, arguments in invalid_cases:
+            with self.subTest(operation=operation, state=arguments["state"]):
+                with self.assertRaises(ValueError):
+                    client.execute_agent_operation(operation, arguments)
+
+        valid_cases = (
+            ("list_pull_requests", {"repo": "owner/repo", "state": "all"}),
+            ("list_dependabot_alerts", {"repo": "owner/repo", "state": "auto_dismissed"}),
+            ("list_code_scanning_alerts", {"repo": "owner/repo", "state": "fixed"}),
+            ("list_secret_scanning_alerts", {"repo": "owner/repo", "state": "resolved"}),
+        )
+        for operation, arguments in valid_cases:
+            with self.subTest(operation=operation, state=arguments["state"]):
+                client.execute_agent_operation(operation, arguments)
+
     def test_arbitrary_operation_and_unknown_arguments_are_rejected(self):
         client = NoviqXGitHub(auth=FakeAuth(), opener=lambda *_: self.fail("no request expected"))
         with self.assertRaises(ValueError):
