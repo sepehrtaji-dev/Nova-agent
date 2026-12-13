@@ -328,6 +328,8 @@ class OllamaBrain:
         base_options = {"temperature": 0.1, "num_ctx": tool_turn_context_tokens()}
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
         wire_messages = []
         for item in list(messages or []):
             if not isinstance(item, dict):
@@ -418,6 +420,8 @@ class OllamaBrain:
         base_options = {"temperature": 0.1, "num_ctx": tool_turn_context_tokens()}
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
 
         wire_messages = []
         for item in list(messages or []):
@@ -573,6 +577,8 @@ class OllamaBrain:
 
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
 
         kwargs = {
             "model": self.model,
@@ -712,6 +718,8 @@ class OllamaBrain:
         }
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
 
         kwargs = {
             "model": self.model,
