@@ -241,30 +241,32 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         acknowledgement,
     ))
     if not github_request and current_is_ack and len(recent) >= 2:
-        previous_assistant = next(
-            (str(item.get("content", "")).casefold() for item in reversed(recent)
-             if str(item.get("role", "")).lower() == "assistant"),
-            "",
-        )
-        previous_user = next(
-            (str(item.get("content", "")).casefold() for item in reversed(recent)
-             if str(item.get("role", "")).lower() == "user"),
-            "",
-        )
-        asked_confirmation = bool(re.search(
-            r"\b(?:should i|would you like me to|want me to|shall i|"
-            r"do you want me to|say yes|confirm|go ahead|proceed)\b",
-            previous_assistant,
-        ))
-        prior_github = bool(re.search(
-            r"\b(?:github|noviqx|repository|repositories|repo|pull requests?|prs?|issues?)\b",
-            previous_user,
-        ))
-        github_request = asked_confirmation and prior_github
-        if github_request:
-            # Re-evaluate the pending user request, not the assistant's
-            # confirmation wording or the short acknowledgement.
-            text = previous_user
+        # Bind the confirmation to the immediately preceding user request.
+        # Independently selecting the latest user and assistant messages can
+        # combine unrelated turns and revive stale GitHub scope.
+        previous_item = recent[-1]
+        request_item = recent[-2]
+        if (
+            str(previous_item.get("role", "")).lower() == "assistant"
+            and str(request_item.get("role", "")).lower() == "user"
+        ):
+            previous_assistant = str(previous_item.get("content", "")).casefold()
+            previous_user = str(request_item.get("content", "")).casefold()
+            asked_confirmation = bool(re.search(
+                r"\\b(?:should i|would you like me to|want me to|shall i|"
+                r"do you want me to|say yes|confirm|go ahead|proceed)\\b",
+                previous_assistant,
+            ))
+            prior_github = bool(re.search(
+                r"\\b(?:github|noviqx|repository|repositories|repo|pull requests?|prs?|issues?)\\b",
+                previous_user,
+            ))
+            github_request = asked_confirmation and prior_github
+            if github_request:
+                # Re-evaluate the pending user request, not the assistant's
+                # confirmation wording or the short acknowledgement.
+                text = previous_user
+
     if not github_request:
         return allowed - github_names
 
