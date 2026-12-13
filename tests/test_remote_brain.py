@@ -248,6 +248,41 @@ class RemoteBrainTests(unittest.TestCase):
         self.assertNotIn("PRIVATE INTERNAL TRACE", "".join(thoughts))
         self.assertEqual(result["content"], "Ready.")
 
+    def test_remote_tool_stream_does_not_make_extra_call_when_summary_is_missing(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def __init__(self):
+                events = [
+                    {"choices": [{"delta": {"reasoning_content": "PRIVATE INTERNAL TRACE"}}]},
+                    {"choices": [{"delta": {"content": "Ready."}}]},
+                ]
+                self.lines = iter([
+                    ("data: " + json.dumps(event) + "\n").encode("utf-8")
+                    for event in events
+                ] + [b"data: [DONE]\n"])
+            def readline(self):
+                return next(self.lines, b"")
+
+        thoughts = []
+        with (
+            mock.patch("model.remote.urllib.request.urlopen", return_value=FakeResponse()),
+            mock.patch.object(self.brain, "generate", side_effect=AssertionError("extra summary inference")) as generate,
+        ):
+            result = self.brain.generate_tool_turn_stream(
+                messages=[{"role": "user", "content": "hello"}],
+                tools=[],
+                on_thought_delta=thoughts.append,
+            )
+
+        generate.assert_not_called()
+        self.assertEqual(thoughts, [])
+        self.assertEqual(result["thinking"], "")
+        self.assertEqual(result["reasoning_summary"], "")
+        self.assertEqual(result["content"], "Ready.")
+
     def test_text_stream_honors_configured_timeout_above_fifteen_seconds(self):
         class FakeResponse:
             def __enter__(self):
