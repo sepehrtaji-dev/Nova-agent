@@ -299,7 +299,7 @@ class TerminalSecurityTests(unittest.TestCase):
                                 cancel_event=event,
                             )
                     kill_group.assert_called_once()
-        self.assertEqual(process.calls, 1)
+        self.assertEqual(process.calls, 2)  # initial poll plus bounded pipe drain
 
 if __name__ == "__main__":
     unittest.main()
