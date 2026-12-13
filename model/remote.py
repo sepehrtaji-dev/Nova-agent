@@ -165,6 +165,7 @@ def _rate_limit_hint(detail):
 
 
 class OpenAICompatibleBrain:
+    supports_cancel_event = True
     """Chat-completions client with the same surface as OllamaBrain.
 
     Only generate() and c_gen() are required by Nova's router, planner, and
