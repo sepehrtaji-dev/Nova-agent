@@ -255,7 +255,9 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         def summarize(prompt, trace, on_summary):
             self.assertEqual(prompt, "look around")
             self.assertEqual(trace, "PRIVATE TRACE APRIVATE TRACE B")
-            on_summary("The next step is to inspect the project files.")
+            summary = "The next step is to inspect the project files."
+            on_summary(summary)
+            return summary
 
         with (
             patch("model.ollama.ollama.show", return_value={
