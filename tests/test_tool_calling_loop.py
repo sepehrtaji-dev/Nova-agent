@@ -129,6 +129,58 @@ class ToolCallingLoopTests(unittest.TestCase):
         self.assertEqual(fourth_messages[-1]["role"], "tool")
         self.assertIn("NOTE CONTENT", fourth_messages[-1]["content"])
 
+    def test_provider_history_drops_tool_use_blocks_beyond_per_turn_limit(self):
+        registry = self.make_registry()
+        calls = [
+            {
+                "id": f"toolu_{index}",
+                "type": "function",
+                "function": {
+                    "name": "read_note",
+                    "arguments": json.dumps({"path": f"note-{index}.txt"}),
+                },
+            }
+            for index in range(7)
+        ]
+        provider_content = [
+            {"type": "text", "text": "I will inspect these notes."},
+            *[
+                {
+                    "type": "tool_use",
+                    "id": f"toolu_{index}",
+                    "name": "read_note",
+                    "input": {"path": f"note-{index}.txt"},
+                }
+                for index in range(7)
+            ],
+        ]
+        brain = ScriptedToolBrain([
+            {
+                "content": "I will inspect these notes.",
+                "tool_calls": calls,
+                "provider_content": provider_content,
+            },
+            {"content": "The six permitted notes were inspected.", "tool_calls": []},
+        ])
+        loop = ToolCallingLoop(brain, registry, FakeVerifier(), ["read_note"])
+
+        answer = loop.run("Read the requested notes", system_prompt="Nova test")
+
+        self.assertEqual(answer, "The six permitted notes were inspected.")
+        replayed = brain.calls[1]["messages"]
+        assistant = next(message for message in replayed if message.get("role") == "assistant")
+        replayed_tool_ids = [
+            block["id"] for block in assistant["provider_content"]
+            if block.get("type") == "tool_use"
+        ]
+        self.assertEqual(replayed_tool_ids, [f"toolu_{index}" for index in range(6)])
+        tool_result_ids = [
+            message["tool_call_id"] for message in replayed if message.get("role") == "tool"
+        ]
+        self.assertEqual(tool_result_ids, replayed_tool_ids)
+        last_result = json.loads(replayed[-1]["content"])
+        self.assertIn("1 additional tool call", last_result["notice"])
+
     def test_malformed_arguments_are_returned_for_model_recovery(self):
         registry = self.make_registry()
         executed = []
