@@ -291,13 +291,14 @@ class TerminalSecurityTests(unittest.TestCase):
                     )
                 self.assertTrue(process.killed)
             else:
-                with mock.patch("tools.terminal.os.killpg") as kill_group:
-                    with self.assertRaises(GenerationCancelled):
-                        self.tool.run(
-                            {"command": "python --version", "location": "projects"},
-                            cancel_event=event,
-                        )
-                kill_group.assert_called_once()
+                with mock.patch("tools.terminal.os.getpgid", return_value=12345):
+                    with mock.patch("tools.terminal.os.killpg") as kill_group:
+                        with self.assertRaises(GenerationCancelled):
+                            self.tool.run(
+                                {"command": "python --version", "location": "projects"},
+                                cancel_event=event,
+                            )
+                    kill_group.assert_called_once()
         self.assertEqual(process.calls, 1)
 
 if __name__ == "__main__":
