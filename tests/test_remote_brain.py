@@ -265,9 +265,9 @@ class RemoteBrainTests(unittest.TestCase):
                     {"choices": [{"delta": {"content": "Ready."}}]},
                 ]
                 self.lines = iter([
-                    ("data: " + json.dumps(event) + "\\n").encode("utf-8")
+                    ("data: " + json.dumps(event) + "\n").encode("utf-8")
                     for event in events
-                ] + [b"data: [DONE]\\n"])
+                ] + [b"data: [DONE]\n"])
             def readline(self):
                 return next(self.lines, b"")
 
