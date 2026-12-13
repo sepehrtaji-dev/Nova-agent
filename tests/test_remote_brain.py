@@ -689,5 +689,32 @@ class ProviderSelectionTests(unittest.TestCase):
             show.assert_called_once_with("test-model")
 
 
+    def test_sse_reader_cancellation_does_not_wait_for_blocked_readline(self):
+        import time
+        from agent.cancellation import GenerationCancelled
+        from model.remote import _iter_stream_lines
+
+        class BlockingResponse:
+            def __init__(self):
+                self.closed = threading.Event()
+            def readline(self):
+                self.closed.wait(10)
+                return b""
+            def close(self):
+                self.closed.set()
+
+        response = BlockingResponse()
+        cancel = threading.Event()
+        timer = threading.Timer(0.15, cancel.set)
+        timer.start()
+        started = time.monotonic()
+        try:
+            with self.assertRaises(GenerationCancelled):
+                list(_iter_stream_lines(response, cancel, 15))
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertTrue(response.closed.is_set())
+
 if __name__ == "__main__":
     unittest.main()
