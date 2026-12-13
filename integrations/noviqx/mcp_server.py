@@ -7,6 +7,7 @@ import json
 from mcp.server.fastmcp import FastMCP
 
 from integrations.noviqx.github_api import NoviqXGitHub, NOVIQX_AGENT_OPERATIONS
+from integrations.noviqx.mcp_policy import require_operation_enabled
 
 mcp = FastMCP("NoviqX GitHub")
 github = NoviqXGitHub()
@@ -17,6 +18,7 @@ def github_agent_operation(operation: str, arguments: dict) -> str:
     """Run one named, allowlisted GitHub agent operation; arbitrary URLs are not accepted."""
     if operation not in NOVIQX_AGENT_OPERATIONS:
         raise ValueError("Unsupported NoviqX GitHub operation.")
+    require_operation_enabled(operation)
     return json.dumps(
         github.execute_agent_operation(operation, arguments),
         ensure_ascii=False,
@@ -37,6 +39,7 @@ def github_create_file(repo: str, path: str, content: str,
 def github_delete_file(repo: str, path: str, message: str,
                        branch: str, expected_sha: str) -> str:
     """Delete a file only when its current blob SHA matches expected_sha."""
+    require_operation_enabled("delete_file")
     return json.dumps(
         github.delete_file(repo, path, message, branch, expected_sha),
         ensure_ascii=False,
