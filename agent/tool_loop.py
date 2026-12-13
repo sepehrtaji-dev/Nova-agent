@@ -464,27 +464,51 @@ class ToolCallingLoop:
             self._status("TASK_PLAN:" + json.dumps({"steps": self._plan_steps}, ensure_ascii=False))
 
     @staticmethod
-    def _tool_step_keywords(name):
+    def _tool_step_keywords(name, arguments=None):
+        tool_name = str(name)
+        if tool_name == "terminal":
+            payload = arguments if isinstance(arguments, dict) else {}
+            command = str(payload.get("command") or payload.get("cmd") or "")
+            # A terminal call is not evidence that tests ran merely because it
+            # succeeded. Only recognize explicit test-runner invocations.
+            test_command = re.search(
+                r"\\bpytest\\b|\\btox\\b|\\bnox\\b|\\bctest\\b|"
+                r"\\bpython(?:[0-9.]*)?\\s+-m\\s+unittest\\b|"
+                r"\\b(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?test\\b|"
+                r"\\bcargo\\s+test\\b|\\bgo\\s+test\\b|"
+                r"\\buv\\s+run\\s+pytest\\b",
+                command,
+                flags=re.IGNORECASE,
+            )
+            return ("test", "tests", "pytest", "unittest", "test suite") if test_command else ()
         return {
             "web_search": ("search", "research", "browse", "look up", "investigate"),
             "web_fetch": ("fetch", "open", "read", "inspect", "visit", "load"),
             "read_file": ("read", "inspect", "review", "open", "load", "check"),
             "write_file": ("write", "create", "save", "generate", "document", "readme", "export"),
             "edit_file": ("edit", "modify", "update", "fix", "implement", "change", "refactor"),
-            "terminal": ("run", "execute", "test", "pytest", "unittest", "compile", "lint", "verify"),
             "git": ("commit", "push", "branch", "git", "merge", "pull"),
             "github": ("github", "repository", "pull request", "issue", "commit", "push"),
-        }.get(str(name), (str(name).replace("_", " "),))
+        }.get(tool_name, (tool_name.replace("_", " "),))
 
-    def _advance_plan_after_tool(self, name, result):
+    @staticmethod
+    def _plan_description_matches(description, phrases):
+        normalized = " ".join(str(description or "").casefold().split())
+        return any(
+            re.search(r"(?<!\\w)" + re.escape(phrase) + r"(?!\\w)", normalized)
+            for phrase in phrases
+        )
+
+    def _advance_plan_after_tool(self, name, result, arguments=None):
         if name == "update_plan" or not self._plan_steps:
             return
         if not isinstance(result, dict) or not result.get("ok") or result.get("verification") != "confirmed":
             return
-        phrases = self._tool_step_keywords(name)
+        phrases = self._tool_step_keywords(name, arguments)
+        if not phrases:
+            return
         for step in self._active_plan_steps():
-            description = " ".join(str(step.get("description", "")).casefold().split())
-            if any(phrase in description for phrase in phrases):
+            if self._plan_description_matches(step.get("description"), phrases):
                 step["status"] = "completed"
                 self._publish_plan()
                 return
@@ -804,7 +828,7 @@ class ToolCallingLoop:
                     # unverifiable call must not silently satisfy the user's goal.
                     if result.get("verification") == "confirmed":
                         record_goal_result(self._goals, name)
-                    self._advance_plan_after_tool(name, result)
+                    self._advance_plan_after_tool(name, result, arguments=arguments)
                 if call_number == len(parsed_calls) - 1:
                     reminder = self._reminder(user_message)
                     if reminder:
