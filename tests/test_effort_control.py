@@ -88,6 +88,7 @@ class EffortAwareBrainTests(unittest.TestCase):
             ("low", "medium", "high")
         )
         wrapped = EffortAwareBrain(backend, "high")
+        backend.get_model_capabilities.reset_mock()
         wrapped.set_model_capabilities({
             **capabilities(()),
             "probe_error": "temporary endpoint failure",
