@@ -1913,6 +1913,7 @@ class NovaWindow(QMainWindow):
         self._model_capabilities = {}
         self._model_capability_cache = {}
         self._model_capability_workers = set()
+        self._model_capability_retry_counts = {}
         apply_to_environment(self._settings)
 
         self.core = self._create_core()
@@ -2448,10 +2449,29 @@ class NovaWindow(QMainWindow):
         value = dict(capabilities or {})
         if value.get("probe_error"):
             self._model_capability_cache.pop(key, None)
+            attempts = getattr(self, "_model_capability_retry_counts", {})
+            attempts[key] = attempts.get(key, 0) + 1
+            self._model_capability_retry_counts = attempts
+            if core is self.core and attempts[key] <= 3:
+                # Transient startup/network failures must not leave Think
+                # disabled until a manual model switch or application restart.
+                QTimer.singleShot(
+                    1500,
+                    lambda current=core, current_key=key:
+                        self._retry_model_capability_probe(current, current_key),
+                )
         else:
             self._model_capability_cache[key] = value
+            getattr(self, "_model_capability_retry_counts", {}).pop(key, None)
         if core is self.core:
             self._apply_model_capabilities(core, value)
+
+    def _retry_model_capability_probe(self, core, key):
+        if core is not self.core or key != self._model_capability_key(core):
+            return
+        if key in self._model_capability_cache:
+            return
+        self._probe_model_capabilities()
 
     def _probe_model_capabilities(self):
         core = self.core
