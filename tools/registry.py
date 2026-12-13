@@ -1,5 +1,7 @@
 import inspect
 
+from agent.cancellation import GenerationCancelled
+
 
 class ToolRegistry:
 
@@ -152,6 +154,8 @@ class ToolRegistry:
                 return function(input_data, cancel_event=cancel_event)
             return function(input_data)
 
+        except GenerationCancelled:
+            raise
         except Exception as e:
 
             return (
