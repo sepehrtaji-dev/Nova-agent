@@ -305,7 +305,7 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         if re.search(r"\bcreate\b[^.!?\n]{0,40}\bmilestone\b", text):
             add_if_allowed("noviqx_github_create_milestone")
 
-    if re.search(r"\b(?:pull request|pull requests|\bpr\b|review|diff|merge)\b", text):
+    if re.search(r"\b(?:pull requests?|prs?|review|diff|merge)\b", text):
         read_group = {
             "get_pull_request", "list_pull_requests", "list_pull_request_files",
             "list_pull_request_commits", "list_pull_request_reviews",
