@@ -46,6 +46,26 @@ class AppUIComponentTests(unittest.TestCase):
             ("OllamaBrain", "model-a", ""), window._model_capability_cache
         )
 
+    def test_failed_capability_probe_schedules_a_retry_for_active_model(self):
+        from types import SimpleNamespace
+
+        core = object()
+        key = ("OllamaBrain", "model-a", "")
+        window = SimpleNamespace(
+            core=core,
+            _model_capability_cache={},
+            _model_capability_retry_counts={},
+            _model_capability_key=lambda _core: key,
+            _apply_model_capabilities=lambda *_args: None,
+        )
+        with mock.patch("App.QTimer.singleShot") as schedule:
+            NovaWindow._on_model_capabilities_ready(
+                window, core, {"probe_error": "temporary probe failure"}
+            )
+        schedule.assert_called_once()
+        self.assertEqual(schedule.call_args.args[0], 1500)
+        self.assertEqual(window._model_capability_retry_counts[key], 1)
+
     def test_model_settings_dialog_has_navigable_categories(self):
         dialog = ModelSettingsDialog(
             {"provider": "local", "remote_models": "[]", "effort": "medium"},
