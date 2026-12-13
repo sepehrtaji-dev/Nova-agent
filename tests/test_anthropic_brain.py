@@ -98,6 +98,61 @@ class AnthropicBrainTests(unittest.TestCase):
         self.assertEqual(converted[1]["content"][0]["type"], "tool_result")
         self.assertEqual(converted[1]["content"][0]["tool_use_id"], "call_1")
 
+    def test_provider_history_omits_unmatched_tool_use_blocks(self):
+        retained_calls = [
+            {
+                "id": f"toolu_{index}",
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "arguments": json.dumps({"path": f"file-{index}.txt"}),
+                },
+            }
+            for index in range(6)
+        ]
+        provider_content = [
+            {"type": "text", "text": "Inspecting files."},
+            *[
+                {
+                    "type": "tool_use",
+                    "id": f"toolu_{index}",
+                    "name": "read_file",
+                    "input": {"path": f"file-{index}.txt"},
+                }
+                for index in range(7)
+            ],
+        ]
+        messages = [
+            {
+                "role": "assistant",
+                "content": "Inspecting files.",
+                "tool_calls": retained_calls,
+                "provider_content": provider_content,
+            },
+            *[
+                {
+                    "role": "tool",
+                    "tool_call_id": f"toolu_{index}",
+                    "name": "read_file",
+                    "content": "ok",
+                }
+                for index in range(6)
+            ],
+        ]
+
+        converted = self.brain._convert_messages(messages)
+
+        replayed_use_ids = [
+            block["id"] for block in converted[0]["content"]
+            if block.get("type") == "tool_use"
+        ]
+        result_ids = [
+            block["tool_use_id"] for block in converted[1]["content"]
+            if block.get("type") == "tool_result"
+        ]
+        self.assertEqual(replayed_use_ids, [f"toolu_{index}" for index in range(6)])
+        self.assertEqual(result_ids, replayed_use_ids)
+
     def test_provider_factory_selects_anthropic_backend(self):
         env = {
             "NOVA_PROVIDER": "remote",
