@@ -1,4 +1,5 @@
 import ast
+import inspect
 import json
 import logging
 import os
@@ -236,26 +237,26 @@ class NovaCore:
             if native_think_value is not None:
                 stream_kwargs["think"] = native_think_value
 
+        # Determine keyword compatibility before starting the provider request.
+        # Retrying after a TypeError is unsafe: the provider may already have
+        # emitted answer tokens, which would then be delivered twice.
         try:
-            try:
-                result = stream(prompt, on_answer, **stream_kwargs)
-            except TypeError as exc:
-                msg = str(exc)
-                if (
-                    "system_prompt" not in msg
-                    and "on_thought_delta" not in msg
-                    and "think" not in msg
-                ):
-                    raise
-                # A brain rejected one of the optional kwargs; retry with just
-                # system_prompt (or nothing) so the answer still streams.
-                if thought_started:
-                    self._status("MODEL_THOUGHT_END")
-                    thought_started = False
-                if "system_prompt" in msg:
-                    result = stream(prompt, on_answer)
-                else:
-                    result = stream(prompt, on_answer, system_prompt=system_prompt)
+            parameters = inspect.signature(stream).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+
+        accepts_arbitrary_keywords = any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        )
+        compatible_kwargs = {
+            name: value
+            for name, value in stream_kwargs.items()
+            if accepts_arbitrary_keywords or name in parameters
+        }
+
+        try:
+            result = stream(prompt, on_answer, **compatible_kwargs)
         finally:
             # Always close the UI thinking phase, including cancellation and
             # provider errors, so the panel cannot remain stuck indefinitely.
