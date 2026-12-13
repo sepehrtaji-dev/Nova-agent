@@ -457,12 +457,17 @@ class NoviqXGitHub:
 
         query = {}
         for argument, parameter in spec.get("query_fields", {}).items():
-            if argument in values:
-                query[parameter] = (
-                    min(values[argument], 100) if argument == "limit"
-                    else str(values[argument]).lower() if argument == "recursive"
-                    else values[argument]
-                )
+            if argument not in values:
+                continue
+            # GitHub's tree endpoint treats the presence of recursive as true,
+            # regardless of its textual value. Omit it to request a shallow tree.
+            if argument == "recursive" and values[argument] is False:
+                continue
+            query[parameter] = (
+                min(values[argument], 100) if argument == "limit"
+                else str(values[argument]).lower() if argument == "recursive"
+                else values[argument]
+            )
         payload = {
             field: values[field]
             for field in spec.get("payload_fields", ())
