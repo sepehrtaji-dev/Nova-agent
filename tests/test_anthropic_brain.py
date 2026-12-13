@@ -184,7 +184,7 @@ class AnthropicBrainTests(unittest.TestCase):
                     {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
                 ]
                 self.lines = iter([
-                    ("data: " + json.dumps(event) + "\\n").encode()
+                    ("data: " + json.dumps(event) + "\n").encode()
                     for event in events
                 ])
             def __enter__(self):
