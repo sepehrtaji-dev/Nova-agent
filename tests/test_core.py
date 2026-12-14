@@ -289,6 +289,16 @@ class CoreTests(unittest.TestCase):
         self.assertIn("including in casual conversation", prompt)
         self.assertIn("mention uncertainty only when it is real and specific", prompt)
 
+    def test_native_tool_prompt_distinguishes_exploration_from_explicit_actions(self):
+        prompt = NovaCore._conversation_personality_prompt().lower()
+        self.assertIn("tool selection", prompt)
+        # The execution policy is assembled in the native tool path; verify its
+        # canonical wording remains covered by a small, isolated source check.
+        source = Path("agent/core.py").read_text(encoding="utf-8").lower()
+        self.assertIn("when the action, target, or desired outcome is ambiguous", source)
+        self.assertIn("i'm bored and want to build something small", source)
+        self.assertIn("create calculator.py", source)
+
     def test_conversation_personality_preserves_truthfulness_and_agent_controls(self):
         prompt = NovaCore._conversation_personality_prompt().lower()
 
