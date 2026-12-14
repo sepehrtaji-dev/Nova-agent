@@ -13,8 +13,10 @@ class Message:
 
 
 class Chunk:
-    def __init__(self, message):
+    def __init__(self, message, *, done=False, done_reason=None):
         self.message = message
+        self.done = done
+        self.done_reason = done_reason
 
 
 class OllamaNativeThinkingTests(unittest.TestCase):
@@ -208,6 +210,25 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertNotIn("PRIVATE INTERNAL TRACE", "".join(statuses))
         self.assertEqual(result["thinking"], "PRIVATE INTERNAL TRACE")
         self.assertEqual(result["content"], "Tool-ready answer.")
+
+    def test_thinking_only_stream_preserves_finish_reason_without_claiming_answer(self):
+        brain = OllamaBrain(model="gemma4:latest")
+        chunks = [Chunk(Message(thinking="PRIVATE TRACE ONLY"), done=True, done_reason="stop")]
+        with (
+            patch("model.ollama.ollama.show", return_value={
+                "thinking": {"values": [False, True], "default": True},
+                "capabilities": ["completion", "thinking"],
+            }),
+            patch("model.ollama.ollama.chat", return_value=iter(chunks)),
+        ):
+            result = brain.generate_tool_turn_stream(
+                messages=[{"role": "user", "content": "inspect the project"}],
+                tools=[],
+            )
+        self.assertEqual(result["content"], "")
+        self.assertEqual(result["tool_calls"], [])
+        self.assertEqual(result["thinking"], "PRIVATE TRACE ONLY")
+        self.assertEqual(result["finish_reason"], "stop")
 
     def test_streams_native_thinking_separately_from_answer(self):
         brain = OllamaBrain(model="gemma4:latest")

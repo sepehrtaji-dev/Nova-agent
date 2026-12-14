@@ -135,6 +135,52 @@ class ToolCallingLoopTests(unittest.TestCase):
         self.assertEqual(loop.last_run_state["tools_executed"], 0)
         self.assertTrue(any("Clarification required" in event for event in executed))
 
+    def test_empty_model_turn_is_recovered_before_tool_execution(self):
+        registry = self.make_registry()
+        brain = ScriptedToolBrain([
+            {"content": "", "thinking": "I should inspect the project.", "tool_calls": []},
+            {"content": "", "tool_calls": [{
+                "id": "call_read_after_recovery",
+                "type": "function",
+                "function": {"name": "read_note", "arguments": {"path": "README.md"}},
+            }]},
+            {"content": "I inspected README.md and can explain the project structure.", "tool_calls": []},
+        ])
+        statuses = []
+        loop = ToolCallingLoop(
+            brain, registry, FakeVerifier(), ["read_note"], status=statuses.append,
+        )
+
+        answer = loop.run(
+            "Inspect this project and explain its architecture. Do not modify any files.",
+            system_prompt="Nova test",
+        )
+
+        self.assertIn("I inspected README.md", answer)
+        self.assertEqual(len(brain.calls), 3)
+        self.assertFalse(any(
+            item.get("role") == "assistant" and not item.get("content")
+            for item in brain.calls[1]["messages"]
+        ))
+        self.assertIn("MODEL_EMPTY_TURN_RECOVERY:1/2", statuses)
+        self.assertTrue(any(item.get("role") == "tool" for item in brain.calls[2]["messages"]))
+
+    def test_repeated_empty_model_turn_returns_recoverable_user_error(self):
+        registry = self.make_registry()
+        brain = ScriptedToolBrain([
+            {"content": "", "thinking": "private thought only", "tool_calls": []},
+            {"content": "", "thinking": "another private thought", "tool_calls": []},
+            {"content": "", "tool_calls": []},
+        ])
+        loop = ToolCallingLoop(brain, registry, FakeVerifier(), ["read_note"])
+
+        answer = loop.run("Inspect this project.", system_prompt="Nova test")
+
+        self.assertIn("couldn't get a complete response", answer)
+        self.assertEqual(loop.last_run_state["status"], "model_empty_response")
+        self.assertEqual(loop.last_run_state["tools_executed"], 0)
+        self.assertEqual(len(brain.calls), 3)
+
     def test_model_drives_read_then_write_then_final_answer(self):
         registry = self.make_registry()
         brain = ScriptedToolBrain([

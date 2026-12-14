@@ -396,12 +396,24 @@ class OllamaBrain:
             thinking = self._message_thinking(message) if isinstance(message, dict) else ""
             summary = self._message_thinking_summary(message) if isinstance(message, dict) else ""
             calls = message.get("tool_calls", []) if isinstance(message, dict) else []
+            finish_reason = response.get("done_reason")
+            provider_metadata = {
+                key: response[key] for key in (
+                    "eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration"
+                ) if response.get(key) is not None
+            }
         else:
             message = getattr(response, "message", None)
             content = self._field(message, "content", "")
             thinking = self._message_thinking(message)
             summary = self._message_thinking_summary(message)
             calls = self._field(message, "tool_calls", [])
+            finish_reason = self._field(response, "done_reason", None)
+            provider_metadata = {
+                key: self._field(response, key)
+                for key in ("eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration")
+                if self._field(response, key, None) is not None
+            }
         if content is None:
             content = ""
         elif not isinstance(content, str):
@@ -415,7 +427,8 @@ class OllamaBrain:
             "thinking": thinking,
             "reasoning_summary": summary,
             "tool_calls": list(calls or []),
-            "finish_reason": None,
+            "finish_reason": finish_reason,
+            "provider_metadata": provider_metadata,
         }
 
     def generate_tool_turn_stream(
@@ -482,6 +495,8 @@ class OllamaBrain:
         thinking_parts = []
         summary_parts = []
         calls = []
+        finish_reason = None
+        provider_metadata = {}
         think_disabled = False
         total_attempts = _retry_attempts()
         for attempt in range(total_attempts):
@@ -496,23 +511,38 @@ class OllamaBrain:
                         thought = self._message_thinking(message) if isinstance(message, dict) else ""
                         summary = self._message_thinking_summary(message) if isinstance(message, dict) else ""
                         chunk_calls = message.get("tool_calls", []) if isinstance(message, dict) else []
+                        if part.get("done"):
+                            finish_reason = part.get("done_reason")
+                            provider_metadata = {
+                                key: part[key] for key in (
+                                    "eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration"
+                                ) if part.get(key) is not None
+                            }
                     else:
                         message = getattr(part, "message", None)
                         token = self._field(message, "content", "") or ""
                         thought = self._message_thinking(message)
                         summary = self._message_thinking_summary(message)
                         chunk_calls = self._field(message, "tool_calls", []) or []
+                        if self._field(part, "done", False):
+                            finish_reason = self._field(part, "done_reason", None)
+                            provider_metadata = {
+                                key: self._field(part, key)
+                                for key in ("eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration")
+                                if self._field(part, key, None) is not None
+                            }
                     if thought:
                         thought = thought if isinstance(thought, str) else str(thought)
                         thinking_parts.append(thought)
-                        emitted = True
-                        # Native thinking is private model-internal content.
+                        # Native thinking is private model-internal content and
+                        # is not evidence that the assistant produced a usable turn.
                         # Never turn it into a fake reasoning-summary paragraph.
                         # A user-facing panel is populated only by an explicit
                         # provider summary (handled below).
                     if summary:
                         summary = summary if isinstance(summary, str) else str(summary)
                         summary_parts.append(summary)
+                        emitted = True
                         if callable(on_thought_delta):
                             on_thought_delta(summary)
                     if token:
@@ -562,7 +592,8 @@ class OllamaBrain:
             "thinking": "".join(thinking_parts),
             "reasoning_summary": reasoning_summary,
             "tool_calls": calls,
-            "finish_reason": None,
+            "finish_reason": finish_reason,
+            "provider_metadata": provider_metadata,
         }
 
     def generate(self, prompt, system_prompt=None, json_mode=False, options=None, think=None):

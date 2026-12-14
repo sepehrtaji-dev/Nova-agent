@@ -161,6 +161,9 @@ class ToolCallingLoop:
     ENOUGH_SEARCHES = 2
     # A tool that failed this many times in one turn is treated as unavailable.
     MAX_TOOL_FAILURES = 3
+    # Empty assistant turns are a recoverable provider/model protocol outcome,
+    # not a fatal agent-loop error. Bound recovery to avoid infinite retries.
+    MAX_EMPTY_TURN_RECOVERIES = 2
 
     def __init__(
         self,
@@ -651,6 +654,7 @@ class ToolCallingLoop:
         blocked_rounds = 0
         tool_counts = {}
         tool_failures = {}
+        empty_turn_recoveries = 0
         self._unavailable = set()
         self._plan_steps = []
         self._thought_seen = False
@@ -760,7 +764,56 @@ class ToolCallingLoop:
                             "include fresh information."
                         )
                     return self._store_run_state(user_message, answer, missing=missing, round_failures=round_failures)
-                raise ToolLoopError("The model returned neither a final answer nor a tool call.")
+                provider_metadata = response.get("provider_metadata")
+                diagnostic = {
+                    "finish_reason": response.get("finish_reason"),
+                    "provider_metadata": provider_metadata if isinstance(provider_metadata, dict) else {},
+                    "has_private_thinking": bool(response.get("thinking")),
+                    "content_chars": len(content),
+                    "tool_calls": 0,
+                }
+                self._status(
+                    "MODEL_EMPTY_TURN_DIAGNOSTIC:"
+                    + json.dumps(diagnostic, ensure_ascii=False, sort_keys=True)
+                )
+                if empty_turn_recoveries < self.MAX_EMPTY_TURN_RECOVERIES:
+                    empty_turn_recoveries += 1
+                    self._status(
+                        f"MODEL_EMPTY_TURN_RECOVERY:{empty_turn_recoveries}/"
+                        f"{self.MAX_EMPTY_TURN_RECOVERIES}"
+                    )
+                    # Do not append an empty assistant message: it is invalid
+                    # conversation history for several chat-template parsers.
+                    # Ask for a complete protocol response using the same task,
+                    # history, tool definitions and permissions.
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Your previous turn ended without a user-facing answer "
+                            "or a valid tool call. Continue the same request now. "
+                            "Return either a valid call to the appropriate available "
+                            "tool(s), or a concise final answer. Do not stop after "
+                            "internal analysis. Do not claim to have inspected files "
+                            "unless you actually used the read-only project tools."
+                        ),
+                    })
+                    continue
+
+                answer = (
+                    "I couldn't get a complete response from the selected model "
+                    "after two recovery attempts. No project files were changed. "
+                    "Try again or select another model."
+                )
+                self.last_run_state = {
+                    "goal": str(user_message or "")[:1000],
+                    "status": "model_empty_response",
+                    "completed": False,
+                    "tools_executed": sum(tool_counts.values()),
+                    "empty_turn_recoveries": empty_turn_recoveries,
+                    "answer": answer,
+                }
+                self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
+                return answer
 
             if content:
                 self._status("MODEL_ANSWER_RESET")
