@@ -1,4 +1,4 @@
-"""Regression tests for NoviqX identity grounding in NovaCore."""
+﻿"""Regression tests for NoviqX identity grounding in NovaCore."""
 import os
 import tempfile
 import unittest
@@ -57,6 +57,8 @@ class NoviqXCoreIdentityTests(unittest.TestCase):
         self.assertIn("expected_sha", prompt)
         self.assertIn("separate service identity", prompt)
         self.assertIn("verifier confirms remote content and author identity", prompt)
+        self.assertIn("State conclusions confidently when evidence supports them", prompt)
+        self.assertIn("never bluff, fabricate", prompt)
 
     def test_wizard_saved_settings_are_recognized_without_environment_variables(self):
         core = self._core()
