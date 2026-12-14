@@ -221,9 +221,16 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
     }
     text = " ".join(str(message or "").casefold().split())
     github_request = bool(re.search(
-        r"\b(?:github|noviqx|repository|repositories|repo|pull request|pull requests|prs?|issue|issues)\b",
+        r"\b(?:github|noviqx|pull requests?|prs?|issues?)\b",
         text,
-    ))
+    )) or bool(
+        re.search(r"\b(?:repo|repository)\b", text)
+        and re.search(
+            r"\b(?:create|update|edit|modify|overwrite|replace)\b[^.!?\n]{0,50}\b(?:file|branch)\b"
+            r"|\b(?:create|make|open)\b[^.!?\n]{0,40}\bbranch\b",
+            text,
+        )
+    )
 
     # Only inherit GitHub scope for an affirmative reply to an explicit
     # confirmation question about the immediately preceding GitHub request.
@@ -267,15 +274,99 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
                 # confirmation wording or the short acknowledgement.
                 text = previous_user
 
-    if not github_request:
-        return allowed - github_names
+    from agent.intent_policy import should_use_tools
+    if not should_use_tools(text):
+        return set()
 
-    selected = allowed - github_names
+    # Build a small request-scoped tool surface. Claude Code benefits from
+    # model-native tool training; local models generally perform better when
+    # unrelated web, desktop, terminal, and repository tools are not competing
+    # for attention on every turn.
+    selected = set()
+    registry = getattr(getattr(core, "tools", None), "tools", {})
+    registry = registry if isinstance(registry, dict) else {}
 
     def add_if_allowed(name):
         """Never let request matching grant a capability the session lacks."""
         if name in allowed:
             selected.add(name)
+
+    def add_capability(capability, exclude=()):
+        excluded = set(exclude)
+        for name, metadata in registry.items():
+            if name in allowed and name not in excluded and isinstance(metadata, dict):
+                if metadata.get("capability") == capability:
+                    selected.add(name)
+
+    web_request = bool(re.search(
+        r"\b(?:web|internet|online|news|sources?|citations?|research|look\s+up|search)\b",
+        text,
+    ))
+    project_request = bool(re.search(
+        r"\b(?:file|folder|project|repo|repository|code|codebase|script|app|program|"
+        r"test|terminal|command|workspace|calculator|todo|to-do)\b",
+        text,
+    ))
+    explicit_write = bool(re.search(
+        r"\b(?:create|build|implement|make|write|generate|edit|update|"
+        r"modify|fix|debug|repair|save|export)\b",
+        text,
+    ))
+    terminal_request = bool(re.search(
+        r"\b(?:run|execute|test|build|compile|install|terminal|command|"
+        r"pytest|unittest|lint|typecheck)\b",
+        text,
+    ))
+    desktop_request = bool(re.search(
+        r"\b(?:desktop|open|launch|focus)\b[^.!?\n]{0,40}"
+        r"\b(?:app|application|window|program)\b",
+        text,
+    ))
+    git_request = bool(re.search(
+        r"\b(?:git|commit|push|pull|branch|merge|rebase|stash|"
+        r"repository|repo)\b",
+        text,
+    ))
+    explicit_web_scope = bool(re.search(r"\b(?:web|internet|online)\b", text))
+    if (github_request or project_request or git_request) and not explicit_web_scope:
+        # "Search this repo" and "search GitHub" are local/repository searches,
+        # not requests to browse the public web.
+        if re.search(r"\bsearch\b", text):
+            web_request = False
+    if (
+        not web_request
+        and not git_request
+        and not project_request
+        and re.search(r"\b(?:latest|current|currently|today|recent|right now)\b", text)
+    ):
+        web_request = True
+
+    if web_request:
+        add_if_allowed("web_search")
+        add_if_allowed("web_fetch")
+
+    if (project_request and not github_request) or (not web_request and not github_request and not git_request):
+        for name in ("read_file", "find_files", "list_files"):
+            add_if_allowed(name)
+        if explicit_write:
+            add_if_allowed("write_file")
+            add_if_allowed("edit_file")
+        if terminal_request or re.search(r"\b(?:code|app|script|program|bug|test)\b", text):
+            add_if_allowed("terminal")
+        if re.search(r"\b(?:then|after that|end[- ]to[- ]end|multi[- ]step|"
+                     r"several files|multiple files|full project)\b", text):
+            add_if_allowed("update_plan")
+        if re.search(r"\b(?:delegate|subagent|sub-agent)\b", text):
+            add_if_allowed("spawn_subagent")
+
+    if desktop_request:
+        add_if_allowed("desktop")
+
+    if git_request:
+        add_capability("git", exclude=github_names)
+
+    if not github_request:
+        return selected
 
     # Generic repository/issue mentions may expose read-only discovery tools,
     # never file mutation or branch creation.

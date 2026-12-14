@@ -89,7 +89,7 @@ class NativeHistoryTests(unittest.TestCase):
             for m in turn2
         )
         self.assertEqual(history_hits, 0)
-        self.assertTrue(turn2[-1]["content"].startswith("question two"))
+        self.assertIn("Current user message:\nquestion two", turn2[-1]["content"])
 
     def test_history_excludes_tool_role_entries(self):
         brain = RecordingBrain(["a1", "a2"])
@@ -106,7 +106,7 @@ class NativeHistoryTests(unittest.TestCase):
         self.assertEqual(roles, ["user", "assistant", "user"])
         self.assertEqual(seen[0]["content"], "hello")
         self.assertEqual(seen[1]["content"], "hi there")
-        self.assertTrue(seen[2]["content"].startswith("next question"))
+        self.assertIn("Current user message:\nnext question", seen[2]["content"])
 
     def test_history_is_bounded_by_char_budget(self):
         brain = RecordingBrain(["a1", "a2"])

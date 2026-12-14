@@ -1,4 +1,9 @@
-"""Conservative action gating for exploratory, underspecified user messages."""
+"""Conservative, deterministic routing between conversation and tool use.
+
+Small local models are easily distracted by a large tool menu. Keep ordinary
+conversation out of the tool loop and expose tools only when the current user
+turn asks for an observable action or current external information.
+"""
 from __future__ import annotations
 
 import re
@@ -18,14 +23,94 @@ _EXPLORATORY = re.compile(
     re.IGNORECASE,
 )
 
+# Verbs that describe a concrete operation the agent can perform. This is a
+# routing hint, not a substitute for tool permissions or input validation.
+_ACTION = re.compile(
+    r"\b(?:create|build|implement|make|write|generate|edit|update|modify|"
+    r"fix|debug|repair|run|execute|test|install|open|read|inspect|review|"
+    r"search|look\s+up|research|fetch|find|list|show|compare|commit|push|pull|"
+    r"branch|merge|delete|remove|rename|move|save|export|launch|dispatch|rerun|cancel|publish)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_REQUEST = re.compile(
+    r"^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|"
+    r"i\s+need\s+you\s+to\s+|i\s+want\s+you\s+to\s+|"
+    r"let['’]s\s+|go\s+ahead\s+and\s+|now\s+)?"
+    r"(?:create|build|implement|make|write|generate|edit|update|modify|"
+    r"fix|debug|repair|run|execute|test|install|open|read|inspect|review|"
+    r"search|look\s+up|research|fetch|find|list|show|compare|commit|push|pull|"
+    r"branch|merge|delete|remove|rename|move|save|export|launch|dispatch|rerun|cancel|publish)\b",
+    re.IGNORECASE,
+)
+_LIVE_OR_RESEARCH = re.compile(
+    r"\b(?:latest|current|currently|today|right\s+now|this\s+week|"
+    r"recent|up[- ]to[- ]date|news|sources?|citations?|on\s+the\s+web|"
+    r"search\s+the\s+web|look\s+up|research)\b",
+    re.IGNORECASE,
+)
+_EXPLANATION_ONLY = re.compile(
+    r"^(?:what|why|when|where|who|which|how|explain|describe|define|"
+    r"tell\s+me|teach\s+me|what['’]s|what\s+is|how\s+does|how\s+do\s+i)\b",
+    re.IGNORECASE,
+)
+_RESOURCE_REFERENCE = re.compile(
+    r"(?:\bthis\s+(?:file|folder|project|repo|repository|codebase)\b|"
+    r"\b(?:in|inside|within)\s+(?:the\s+)?(?:project|repo|repository|codebase)\b|"
+    r"\b[\w./-]+\.(?:md|markdown|py|js|ts|tsx|jsx|java|cpp|h|rs|go|json|ya?ml|toml)\b)",
+    re.IGNORECASE,
+)
+
 
 def requires_clarification_before_action(message: str) -> bool:
-    """True when the user expresses interest but has not selected a concrete task.
+    """True when the user expresses interest but has not selected a target."""
+    text = " ".join(str(message or "").split())
+    return bool(
+        text
+        and _EXPLORATORY.search(text)
+        and _BUILD_VERB.search(text)
+        and _VAGUE_BUILD_TARGET.search(text)
+    )
 
-    This is a conservative execution gate, not a general intent classifier.
-    It prevents vague wishes from becoming file writes or other tool actions.
+
+def should_use_tools(message: str) -> bool:
+    """Whether the current turn actually needs tools rather than conversation.
+
+    Default is conversation. A concrete imperative, a specific operation on a
+    referenced project resource, or a request for fresh external information
+    opts into tools. Mere interest, broad questions, and ideation do not.
     """
     text = " ".join(str(message or "").split())
-    if not text or not _EXPLORATORY.search(text):
+    if not text or requires_clarification_before_action(text):
         return False
-    return bool(_BUILD_VERB.search(text) and _VAGUE_BUILD_TARGET.search(text))
+
+    if re.fullmatch(r"(?:prs?|pull requests?|issues?)", text, re.IGNORECASE):
+        return True
+    if re.search(r"\b(?:github|noviqx)\b", text, re.IGNORECASE) and _ACTION.search(text):
+        return True
+
+    if _LIVE_OR_RESEARCH.search(text):
+        return True
+
+    if _EXPLICIT_REQUEST.search(text):
+        return True
+
+    # Concrete first-person requests such as "I want to build a calculator"
+    # are actionable; vague targets are handled by the clarification gate.
+    if _EXPLORATORY.search(text) and _ACTION.search(text):
+        return bool(_RESOURCE_REFERENCE.search(text) or re.search(
+            r"\b(?:calculator|todo|to-do|website|app|script|program|game|"
+            r"function|class|file|module|feature|bug|test|repository|repo)\b",
+            text,
+            re.IGNORECASE,
+        ))
+
+    # Questions about a concrete local artifact need read-only discovery.
+    if _EXPLANATION_ONLY.search(text) and _RESOURCE_REFERENCE.search(text):
+        return True
+
+    # A direct request to diagnose a supplied error/traceback is an action;
+    # a general question about an error category remains conversational.
+    if re.search(r"\b(?:fix|debug|diagnose|investigate)\b", text, re.IGNORECASE):
+        return True
+
+    return False

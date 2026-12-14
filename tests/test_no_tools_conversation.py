@@ -108,7 +108,7 @@ class NoToolsConversationTests(unittest.TestCase):
         self.assertNotIn("so I cannot perform that action", answer)
         self.assertTrue(core.brain.generate_calls)
 
-    def test_model_failure_falls_back_to_an_actionable_explanation(self):
+    def test_model_failure_falls_back_to_natural_conversation(self):
         core = _build_core()
 
         class BrokenBrain(StubBrain):
@@ -118,9 +118,8 @@ class NoToolsConversationTests(unittest.TestCase):
         core.brain = BrokenBrain()
         answer = core.ask("hello there")
 
-        self.assertNotIn("so I cannot perform that action", answer)
-        self.assertIn("no tools", answer.lower())
-        self.assertIn("manifest", answer.lower())
+        self.assertEqual(answer, "I'm here. What would you like to talk about?")
+        self.assertNotIn("provider unreachable", answer)
 
     def test_reason_names_the_manifest_when_the_registry_is_empty(self):
         core = _build_core()

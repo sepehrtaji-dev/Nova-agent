@@ -244,7 +244,9 @@ class NoviqXAgentOperationTests(unittest.TestCase):
             "noviqx_github_list_workflow_jobs", "noviqx_github_list_secret_scanning_alerts",
         }
         selected = select_tools_for_request(None, "What is the Sigma notation?", allowed)
-        self.assertIn("web_search", selected)
+        # A stable knowledge question is conversational; the model should not
+        # receive web or GitHub tools unless the user asks for fresh research.
+        self.assertNotIn("web_search", selected)
         self.assertNotIn("get_me", selected)
         self.assertFalse(any(name.startswith("noviqx_github_") for name in selected))
 

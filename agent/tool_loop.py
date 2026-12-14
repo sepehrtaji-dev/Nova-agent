@@ -551,6 +551,20 @@ class ToolCallingLoop:
         return " ".join(parts)
 
     def run(self, user_message, *, system_prompt, context="", history=None):
+        # Last-resort enforcement at the execution boundary. Even if a caller
+        # accidentally enters the native loop, exploratory wishes must never
+        # become tool calls just because the model sees available functions.
+        from agent.intent_policy import requires_clarification_before_action
+        if requires_clarification_before_action(user_message):
+            self.last_run_state = {
+                "goal": str(user_message or "")[:1000],
+                "status": "clarification_required",
+                "completed": False,
+                "tools_executed": 0,
+            }
+            self._status("Clarification required — waiting for a concrete goal")
+            return "What kind of small project would you like to build? I can suggest a few ideas, then start once you choose one."
+
         definitions = self._definitions()
         if not definitions:
             raise ToolLoopError("No enabled tools are available to this session.")

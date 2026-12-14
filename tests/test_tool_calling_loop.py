@@ -68,6 +68,29 @@ class ToolCallingLoopTests(unittest.TestCase):
         )
         return registry
 
+    def test_vague_build_interest_is_blocked_before_any_model_or_tool_call(self):
+        registry = self.make_registry()
+        brain = ScriptedToolBrain([])
+        executed = []
+        loop = ToolCallingLoop(
+            brain,
+            registry,
+            FakeVerifier(),
+            ["read_note", "write_note"],
+            status=lambda event: executed.append(event),
+        )
+
+        answer = loop.run(
+            "ok, i am bored and i want to build something small",
+            system_prompt="Nova test",
+        )
+
+        self.assertIn("What kind of small project", answer)
+        self.assertEqual(brain.calls, [])
+        self.assertEqual(loop.last_run_state["status"], "clarification_required")
+        self.assertEqual(loop.last_run_state["tools_executed"], 0)
+        self.assertTrue(any("Clarification required" in event for event in executed))
+
     def test_model_drives_read_then_write_then_final_answer(self):
         registry = self.make_registry()
         brain = ScriptedToolBrain([
