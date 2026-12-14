@@ -51,7 +51,7 @@
     },
     {
       "name": "write_file",
-      "description": "Create or overwrite a file with complete content. Provide the entire final file contents, not a diff or a fragment. Use location 'projects' for the agent workspace (default), 'desktop' for the user's Desktop, or 'system' for an absolute path. Protected system paths are refused.",
+      "description": "Create or overwrite a file in an allowed workspace. Provide the path and optional location; Nova generates the complete file contents from the user's request and relevant project context. Do not provide a content argument. Protected system paths are refused.",
       "module": "tools.filesystem",
       "class": "FileSystemTool",
       "method": "write_file",

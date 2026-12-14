@@ -68,6 +68,50 @@ class ToolCallingLoopTests(unittest.TestCase):
         )
         return registry
 
+    def test_model_facing_schema_hides_runtime_generated_fields(self):
+        from agent.tool_awareness import _schema_summary
+
+        registry = ToolRegistry()
+        original_schema = {
+            "type": "object",
+            "required": ["path", "content", "settings"],
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string", "x-generated": True},
+                "settings": {
+                    "type": "object",
+                    "required": ["mode", "runtime_token"],
+                    "properties": {
+                        "mode": {"type": "string"},
+                        "runtime_token": {"type": "string", "x-generated": True},
+                    },
+                },
+            },
+        }
+        registry.register(
+            "write_auto",
+            "Create a file using Nova's generated content.",
+            lambda _payload: "written",
+            capability="filesystem",
+            input_schema=original_schema,
+            prepare_input=lambda payload, _context: payload,
+        )
+        loop = ToolCallingLoop(
+            ScriptedToolBrain([]), registry, FakeVerifier(), ["write_auto"]
+        )
+
+        exposed = loop._definitions()[0]["function"]["parameters"]
+        self.assertEqual(exposed["required"], ["path", "settings"])
+        self.assertNotIn("content", exposed["properties"])
+        self.assertEqual(exposed["properties"]["settings"]["required"], ["mode"])
+        self.assertNotIn("runtime_token", exposed["properties"]["settings"]["properties"])
+        self.assertIn("content", original_schema["properties"])
+        self.assertEqual(original_schema["required"], ["path", "content", "settings"])
+        self.assertEqual(
+            _schema_summary({"input_schema": original_schema}),
+            "path:string, settings:object",
+        )
+
     def test_vague_build_interest_is_blocked_before_any_model_or_tool_call(self):
         registry = self.make_registry()
         brain = ScriptedToolBrain([])

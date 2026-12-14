@@ -37,6 +37,8 @@ def _schema_summary(metadata):
     parts = []
     for name, definition in properties.items():
         definition = definition if isinstance(definition, dict) else {}
+        if definition.get("x-generated") is True:
+            continue
         kind = definition.get("type", "any")
         allowed = definition.get("enum")
         if isinstance(allowed, list) and allowed:

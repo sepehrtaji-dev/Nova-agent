@@ -5,6 +5,7 @@ and results are returned as tool messages. The model chooses the next step.
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 import inspect
@@ -28,6 +29,44 @@ _PERMANENT_FAILURES = (
     "is not enabled in this session",
     "is not registered",
 )
+
+
+def _model_facing_schema(schema):
+    """Return a provider schema containing only arguments the model must supply.
+
+    Runtime-injected fields marked ``x-generated`` remain in the registry's
+    validation schema, but must not be advertised as model arguments. In
+    particular, advertising a generated field as required contradicts the
+    tool preparer and can make smaller models emit placeholders or skip a
+    perfectly valid tool call.
+    """
+    result = copy.deepcopy(schema) if isinstance(schema, dict) else {"type": "object", "properties": {}}
+
+    def strip_generated(node):
+        if isinstance(node, dict):
+            properties = node.get("properties")
+            if isinstance(properties, dict):
+                generated = {
+                    name for name, definition in properties.items()
+                    if isinstance(definition, dict) and definition.get("x-generated") is True
+                }
+                for name in generated:
+                    properties.pop(name, None)
+                required = node.get("required")
+                if isinstance(required, list):
+                    remaining = [name for name in required if name not in generated]
+                    if remaining:
+                        node["required"] = remaining
+                    else:
+                        node.pop("required", None)
+            for value in node.values():
+                strip_generated(value)
+        elif isinstance(node, list):
+            for value in node:
+                strip_generated(value)
+
+    strip_generated(result)
+    return result
 
 
 def _is_permanent_failure(result):
@@ -220,9 +259,7 @@ class ToolCallingLoop:
             metadata = registry.get(name, {}) if isinstance(registry, dict) else {}
             if not isinstance(metadata, dict):
                 continue
-            schema = metadata.get("input_schema")
-            if not isinstance(schema, dict):
-                schema = {"type": "object", "properties": {}}
+            schema = _model_facing_schema(metadata.get("input_schema"))
             definitions.append({
                 "type": "function",
                 "function": {
