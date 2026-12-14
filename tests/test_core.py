@@ -284,8 +284,9 @@ class CoreTests(unittest.TestCase):
         self.assertIn("speak naturally", prompt)
         self.assertIn("respond directly", prompt)
         self.assertIn("match the user's language", prompt)
-        self.assertIn("be decisive when facts are clear", prompt)
-        self.assertIn("name only the specific uncertainty", prompt)
+        self.assertIn("confident, composed, matter-of-fact voice by default", prompt)
+        self.assertIn("including in casual conversation", prompt)
+        self.assertIn("mention uncertainty only when it is real and specific", prompt)
 
     def test_conversation_personality_preserves_truthfulness_and_agent_controls(self):
         prompt = NovaCore._conversation_personality_prompt().lower()
