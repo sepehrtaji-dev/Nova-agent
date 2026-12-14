@@ -56,6 +56,7 @@ class ThinkingPanelUnitTests(unittest.TestCase):
         panel.finish()
 
         self.assertEqual(panel._body.toPlainText(), "")
+        self.assertEqual(panel._body.placeholderText(), "")
         self.assertFalse(panel.has_content)
         panel.deleteLater()
 

@@ -163,13 +163,18 @@ def make_avatar(letter="N", size=32):
     painter.setPen(Qt.NoPen)
     painter.drawEllipse(0, 0, size, size)
     if letter == "N":
-        logo = load_nova_logo(max(16, int(size * 0.88)))
+        logo = load_nova_logo(max(16, int(size * 0.70)))
         if not logo.isNull():
+            painter.save()
+            clip = QPainterPath()
+            clip.addEllipse(1, 1, size - 2, size - 2)
+            painter.setClipPath(clip)
             painter.drawPixmap(
                 (size - logo.width()) // 2,
                 (size - logo.height()) // 2,
                 logo,
             )
+            painter.restore()
         else:
             painter.setPen(QColor(TEXT))
             painter.setFont(QFont("Segoe UI", max(10, size // 2), QFont.Bold))
@@ -599,6 +604,8 @@ class ActivityTimelineWidget(QFrame):
             marker = "✓" if state == "completed" else "!" if state in {"failed", "error"} else "◌"
             color = SUCCESS if state == "completed" else ERROR if state in {"failed", "error"} else ACCENT
             row = QWidget(self)
+            row.setAttribute(Qt.WA_TranslucentBackground, True)
+            row.setStyleSheet("background: transparent; border: none;")
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(8)
@@ -940,13 +947,13 @@ class StreamingMessageWidget(QFrame):
         layout.setSpacing(17)
         avatar = QLabel()
         avatar.setFixedSize(34, 34)
-        avatar.setPixmap(make_avatar("N", 32))
+        avatar.setPixmap(make_avatar("N", 34))
         avatar.setAlignment(Qt.AlignTop)
         avatar.setStyleSheet("border: none; background: transparent;")
         layout.addWidget(avatar, 0, Qt.AlignTop)
         body = QVBoxLayout()
         name = QLabel("Nova")
-        name.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 700; border: none; background: transparent;")
+        name.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700; border: none; background: transparent;")
         body.addWidget(name)
         self.editor = QPlainTextEdit()
         self.editor.setReadOnly(True)
@@ -1158,7 +1165,9 @@ class ThinkingPanel(QFrame):
         self._body.setStyleSheet(f"QPlainTextEdit {{ background: transparent; color: {TEXT_MUTED}; border: none; font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 12px; }}")
         self._body.setReadOnly(True)
         self._body.setFrameShape(QFrame.NoFrame)
-        self._body.setPlaceholderText("Waiting for a user-facing reasoning summary...")
+        # Empty is intentional: raw native traces are private, and only an
+        # explicit provider summary is rendered in this panel.
+        self._body.setPlaceholderText("")
         self._body.setMaximumHeight(200)
         self._body.setMinimumHeight(60)
         root.addWidget(self._body)
@@ -1225,7 +1234,7 @@ class ThinkingPanel(QFrame):
         self._timer.stop()
         self._pulse_timer.stop()
         self._tick()
-        self._title.setText("Reasoning summary")
+        self._title.setText("Thinking summary" if self._has_content else "Thinking")
         self._indicator.set_finished(True)
         if self._has_content:
             # Keep the reasoning on screen after the stream ends. Auto-collapsing
@@ -1262,14 +1271,14 @@ class MessageWidget(QFrame):
         row.setSpacing(10)
         avatar = QLabel()
         avatar.setFixedSize(28, 28)
-        avatar.setPixmap(make_avatar("Y" if is_user else "N", 32))
+        avatar.setPixmap(make_avatar("Y" if is_user else "N", 28))
         avatar.setAlignment(Qt.AlignTop)
         avatar.setStyleSheet("border: none; background: transparent;")
         content = QVBoxLayout()
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(6)
         name = QLabel("You" if is_user else "Nova")
-        name.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 650; border: none; background: transparent;")
+        name.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 650; border: none; background: transparent;")
         content.addWidget(name)
         add_markdown_content(
             content,
@@ -1734,16 +1743,16 @@ class ModelSettingsDialog(QDialog):
         font_hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         font_row.addWidget(font_hint)
         font_row.addStretch(1)
-        self.font_value = QLabel(f'{settings.get("assistant_font_size", "18")} px')
+        self.font_value = QLabel(f'{settings.get("assistant_font_size", "19")} px')
         self.font_value.setStyleSheet(f"color: {ACCENT}; font-weight: 700;")
         font_row.addWidget(self.font_value)
         layout.addLayout(font_row)
         self.font_slider = QSlider(Qt.Horizontal)
         self.font_slider.setRange(15, 24)
         try:
-            self.font_slider.setValue(max(15, min(24, int(settings.get("assistant_font_size", "18")))))
+            self.font_slider.setValue(max(15, min(24, int(settings.get("assistant_font_size", "19")))))
         except (TypeError, ValueError):
-            self.font_slider.setValue(18)
+            self.font_slider.setValue(19)
         self.font_slider.setTickPosition(QSlider.TicksBelow)
         self.font_slider.setTickInterval(1)
         self.font_slider.valueChanged.connect(lambda value: self.font_value.setText(f"{value} px"))
@@ -2526,12 +2535,32 @@ class NovaWindow(QMainWindow):
 
     def _restore_core_memory(self, chat_id):
         messages = self.chat_store.get_messages(chat_id)
-        self.core.short_memory.messages = [
-            {"role": item["role"], "content": item.get("context") or item["content"]}
-            for item in messages
-            if item.get("role") in {"user", "assistant"}
-        ][-self.core.short_memory.limit:]
+        restore_context = getattr(self.chat_store, "get_conversation_context", None)
+        saved_context = restore_context(chat_id) if callable(restore_context) else []
+        if saved_context:
+            # Tool calls/results and provider-specific fields are part of the
+            # conversation, not disposable UI events. Restore them verbatim.
+            self.core.short_memory.messages = [
+                dict(item) for item in saved_context if isinstance(item, dict)
+            ][-self.core.short_memory.limit:]
+        else:
+            # Backward-compatible migration path for chats created before
+            # complete conversation context was persisted.
+            self.core.short_memory.messages = [
+                {"role": item["role"], "content": item.get("context") or item["content"]}
+                for item in messages
+                if item.get("role") in {"user", "assistant"}
+            ][-self.core.short_memory.limit:]
         return messages
+
+    def _persist_core_memory(self):
+        if not self.current_chat_id:
+            return
+        save_context = getattr(self.chat_store, "save_conversation_context", None)
+        if callable(save_context):
+            messages = getattr(getattr(self.core, "short_memory", None), "messages", [])
+            if isinstance(messages, list):
+                save_context(self.current_chat_id, messages)
 
     def _refresh_chat_history(self):
         self.chat_list.blockSignals(True)
@@ -2738,7 +2767,7 @@ class NovaWindow(QMainWindow):
             widget = MessageWidget(
                 item["role"], item["content"],
                 attachments=item.get("attachments") or [],
-                font_size=int(self._settings.get("assistant_font_size", "18") or 18),
+                font_size=int(self._settings.get("assistant_font_size", "19") or 19),
             )
             self.chat_container_layout.addWidget(widget)
             
@@ -2751,7 +2780,7 @@ class NovaWindow(QMainWindow):
 
     def _add_message(self, role, text, attachments=None):
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
-        widget = MessageWidget(role, text, attachments=attachments, font_size=int(self._settings.get("assistant_font_size", "18") or 18))
+        widget = MessageWidget(role, text, attachments=attachments, font_size=int(self._settings.get("assistant_font_size", "19") or 19))
         self.chat_container_layout.addWidget(widget)
         if stretch:
             self.chat_container_layout.addItem(stretch)
@@ -2802,7 +2831,7 @@ class NovaWindow(QMainWindow):
         if self.streaming_message is not None:
             return self.streaming_message
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
-        self.streaming_message = StreamingMessageWidget(font_size=int(self._settings.get("assistant_font_size", "18") or 18))
+        self.streaming_message = StreamingMessageWidget(font_size=int(self._settings.get("assistant_font_size", "19") or 19))
         self.chat_container_layout.addWidget(self.streaming_message)
         if stretch:
             self.chat_container_layout.addItem(stretch)
@@ -3518,7 +3547,7 @@ class NovaWindow(QMainWindow):
     def _finalize_response(self, response):
         self._discard_streaming_message()
         self._separate_thinking_panel_from_reply()
-        font_size = int(self._settings.get("assistant_font_size", "18") or 18)
+        font_size = int(self._settings.get("assistant_font_size", "19") or 19)
         widget = MessageWidget(
             "nova", response, font_size=font_size,
             incremental=True, on_block=self._scroll_chat_to_bottom,
@@ -3528,6 +3557,7 @@ class NovaWindow(QMainWindow):
         if stretch:
             self.chat_container_layout.addItem(stretch)
         self.chat_store.add_message(self.current_chat_id, "assistant", response)
+        self._persist_core_memory()
         self._refresh_chat_history()
         self._finish_request()
 
@@ -3539,6 +3569,7 @@ class NovaWindow(QMainWindow):
         text = f"I hit an internal error.\n\nError: {error}"
         self._add_message("nova", text)
         self.chat_store.add_message(self.current_chat_id, "assistant", text)
+        self._persist_core_memory()
         self._refresh_chat_history()
         self._finish_request()
 
@@ -3549,6 +3580,7 @@ class NovaWindow(QMainWindow):
         self._separate_thinking_panel_from_reply()
         self._add_message("nova", "Generation stopped.")
         self.chat_store.add_message(self.current_chat_id, "assistant", "Generation stopped.")
+        self._persist_core_memory()
         self._refresh_chat_history()
         self._finish_request()
 
@@ -3563,8 +3595,6 @@ class NovaWindow(QMainWindow):
         if self.activity_panel is not None:
             self.activity_panel.finish("completed")
         self.busy = False
-        if not bool(getattr(self, "_context_full", False)):
-            self._refresh_context_meter()
         context_available = not bool(getattr(self, "_context_full", False))
         self.input.setEnabled(context_available)
         self.send_button.setEnabled(context_available)
@@ -3573,6 +3603,9 @@ class NovaWindow(QMainWindow):
         self.send_button.setFixedSize(32, 32)
         self.send_button.setToolTip("Send message" if context_available else "Context full. Start a new chat to continue.")
         self._refresh_thinking_control()
+        # Keep the last provider-reported prompt usage. Recomputing from only
+        # visible user/assistant bubbles here discarded tool payloads and made
+        # the meter collapse (for example 60% -> 5%) after a completed turn.
         self._status_timer.stop()
         self._activity_text = ""
         self._answer_started = False
@@ -3618,7 +3651,9 @@ def main():
     # Install the proxy before any top-level window is created so Qt can
     # polish all controls using the active platform style from first paint.
     apply_application_theme(app)
-    app.setFont(QFont(UI_FONT_FAMILY, 10))
+    app_font = QFont(UI_FONT_FAMILY)
+    app_font.setPointSizeF(10.5)
+    app.setFont(app_font)
     window = NovaWindow()
     window.show()
     # Show the NoviqX setup wizard on first launch if needed. Defer one event

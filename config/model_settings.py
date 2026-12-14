@@ -25,7 +25,7 @@ DEFAULT_SETTINGS = {
     "api_model": "",
     "api_key": "",
     "effort": "medium",
-    "assistant_font_size": "18",
+    "assistant_font_size": "19",
     "context_window_tokens": "16384",
     "remote_models": "[]",
     "active_remote_model_id": "",
@@ -58,10 +58,10 @@ def load_settings() -> dict:
                     values[key] = stored[key]
     except (OSError, json.JSONDecodeError):
         pass
-    # 16px was Nova's former built-in default. Promote that legacy default
-    # to 18px so existing installations receive the improved chat readability.
-    if values.get("assistant_font_size") == "16":
-        values["assistant_font_size"] = "18"
+    # 16px and 18px were Nova's previous defaults. Promote those legacy
+    # defaults to 19px while preserving explicit larger/smaller user choices.
+    if values.get("assistant_font_size") in {"16", "18"}:
+        values["assistant_font_size"] = "19"
     return values
 
 

@@ -79,7 +79,7 @@ class AppUIComponentTests(unittest.TestCase):
         )
         self.assertEqual(dialog.font_slider.minimum(), 15)
         self.assertEqual(dialog.font_slider.maximum(), 24)
-        self.assertEqual(dialog.font_slider.value(), 18)
+        self.assertEqual(dialog.font_slider.value(), 19)
         dialog.close()
         dialog.deleteLater()
 

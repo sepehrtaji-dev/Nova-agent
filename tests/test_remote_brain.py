@@ -621,10 +621,8 @@ class ProviderSelectionTests(unittest.TestCase):
             )
         self.assertEqual(
             thoughts,
-            [
-                "Ollama is processing this request with its native thinking channel.",
-                "Provider summary.",
-            ],
+            ["Provider summary."],
+            "only explicit provider summaries are user-facing",
         )
         self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
         self.assertEqual(result["thinking"], "PRIVATE TRACE APRIVATE TRACE B")

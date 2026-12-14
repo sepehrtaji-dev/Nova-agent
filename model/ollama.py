@@ -471,8 +471,6 @@ class OllamaBrain:
         thinking_parts = []
         summary_parts = []
         calls = []
-        status_emitted = False
-        thought_emitted = False
         think_disabled = False
         total_attempts = _retry_attempts()
         for attempt in range(total_attempts):
@@ -497,19 +495,15 @@ class OllamaBrain:
                         thought = thought if isinstance(thought, str) else str(thought)
                         thinking_parts.append(thought)
                         emitted = True
-                        # Ollama exposes a private native trace, not a
-                        # user-facing summary. Show only a truthful status.
-                        if not summary and not status_emitted and callable(on_thought_delta):
-                            on_thought_delta(
-                                "Ollama is processing this request with its native thinking channel."
-                            )
-                            status_emitted = True
+                        # Native thinking is private model-internal content.
+                        # Never turn it into a fake reasoning-summary paragraph.
+                        # A user-facing panel is populated only by an explicit
+                        # provider summary (handled below).
                     if summary:
                         summary = summary if isinstance(summary, str) else str(summary)
                         summary_parts.append(summary)
                         if callable(on_thought_delta):
                             on_thought_delta(summary)
-                            thought_emitted = True
                     if token:
                         token = token if isinstance(token, str) else str(token)
                         content_parts.append(token)
@@ -746,8 +740,6 @@ class OllamaBrain:
         chunks = []
         thinking_parts = []
         summary_parts = []
-        status_emitted = False
-        thought_emitted = False
         think_disabled = False
         total_attempts = _retry_attempts()
         for attempt in range(total_attempts):
@@ -774,19 +766,15 @@ class OllamaBrain:
                         thought = thought if isinstance(thought, str) else str(thought)
                         thinking_parts.append(thought)
                         emitted = True
-                        # Ollama exposes a private native trace, not a
-                        # user-facing summary. Show only a truthful status.
-                        if not summary and not status_emitted and callable(on_thought_delta):
-                            on_thought_delta(
-                                "Ollama is processing this request with its native thinking channel."
-                            )
-                            status_emitted = True
+                        # Native thinking is private model-internal content.
+                        # Never turn it into a fake reasoning-summary paragraph.
+                        # A user-facing panel is populated only by an explicit
+                        # provider summary (handled below).
                     if summary:
                         summary = summary if isinstance(summary, str) else str(summary)
                         summary_parts.append(summary)
                         if callable(on_thought_delta):
                             on_thought_delta(summary)
-                            thought_emitted = True
                     if not token:
                         continue
                     if not isinstance(token, str):

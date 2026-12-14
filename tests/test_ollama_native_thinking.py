@@ -151,7 +151,8 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertIs(chat.call_args.kwargs["think"], True)
         self.assertEqual(
             thoughts,
-            ["Ollama is processing this request with its native thinking channel."],
+            [],
+            "private native thinking must not be surfaced as a fake summary",
         )
         self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
         self.assertEqual(answers, ["Hi there!"])
@@ -179,7 +180,8 @@ class OllamaNativeThinkingTests(unittest.TestCase):
             )
         self.assertEqual(
             statuses,
-            ["Ollama is processing this request with its native thinking channel."],
+            [],
+            "private native thinking must not be surfaced as a fake summary",
         )
         self.assertNotIn("PRIVATE INTERNAL TRACE", "".join(statuses))
         self.assertEqual(result["thinking"], "PRIVATE INTERNAL TRACE")
@@ -289,7 +291,8 @@ class OllamaNativeThinkingTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 1)
         self.assertEqual(
             thoughts,
-            ["Ollama is processing this request with its native thinking channel."],
+            [],
+            "private native thinking must not be surfaced as a fake summary",
         )
         self.assertNotIn("PRIVATE TRACE", "".join(thoughts))
         self.assertEqual(result["thinking"], "PRIVATE TRACE APRIVATE TRACE B")

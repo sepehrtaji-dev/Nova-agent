@@ -31,6 +31,37 @@ class ChatStoreTests(unittest.TestCase):
             self.assertEqual(len(second_messages), 1)
             self.assertEqual(second_messages[0]["content"], "A separate conversation")
 
+    def test_full_conversation_context_preserves_tool_calls_and_isolates_chats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ChatStore(Path(directory) / "chats.sqlite3")
+            first = store.create_chat()
+            second = store.create_chat()
+            context = [
+                {"role": "user", "content": "Create a file"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "create_file", "arguments": {"path": "demo.py"}},
+                    }],
+                },
+                {"role": "tool", "tool_call_id": "call-1", "content": "Created demo.py"},
+                {"role": "assistant", "content": "Created and verified demo.py"},
+            ]
+
+            store.save_conversation_context(first, context)
+
+            self.assertEqual(store.get_conversation_context(first), context)
+            self.assertEqual(store.get_conversation_context(second), [])
+
+            # A later update replaces only this chat's saved model context.
+            updated = context + [{"role": "assistant", "content": "One more turn"}]
+            store.save_conversation_context(first, updated)
+            self.assertEqual(store.get_conversation_context(first), updated)
+            self.assertEqual(store.get_conversation_context(second), [])
+
     def test_user_message_does_not_choose_chat_title(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ChatStore(Path(directory) / "chats.sqlite3")

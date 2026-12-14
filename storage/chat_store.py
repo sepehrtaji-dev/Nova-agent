@@ -75,6 +75,16 @@ class ChatStore:
                 "CREATE INDEX IF NOT EXISTS idx_messages_chat_id_id "
                 "ON messages(chat_id, id)"
             )
+            # Preserve the complete model conversation separately from the
+            # human-readable transcript. This includes tool calls/results and
+            # provider metadata required to continue the same chat faithfully.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS conversation_context (
+                    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
     @staticmethod
     def _now():
@@ -149,6 +159,44 @@ class ChatStore:
                 "UPDATE chats SET updated_at=? WHERE id=?",
                 (now, str(chat_id)),
             )
+
+    def save_conversation_context(self, chat_id, messages):
+        """Persist the full bounded model context for one isolated chat."""
+        if not isinstance(messages, list):
+            raise TypeError("Conversation context must be a list.")
+        payload = json.dumps(messages, ensure_ascii=False, default=str)
+        now = self._now()
+        with self._db() as db:
+            exists = db.execute(
+                "SELECT 1 FROM chats WHERE id=?", (str(chat_id),)
+            ).fetchone()
+            if not exists:
+                raise KeyError(f"Unknown chat: {chat_id}")
+            db.execute(
+                "INSERT INTO conversation_context(chat_id, payload, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET "
+                "payload=excluded.payload, updated_at=excluded.updated_at",
+                (str(chat_id), payload, now),
+            )
+            db.execute(
+                "UPDATE chats SET updated_at=? WHERE id=?",
+                (now, str(chat_id)),
+            )
+
+    def get_conversation_context(self, chat_id):
+        """Return full provider-compatible context, or [] for legacy chats."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT payload FROM conversation_context WHERE chat_id=?",
+                (str(chat_id),),
+            ).fetchone()
+        if row is None:
+            return []
+        try:
+            value = json.loads(row["payload"])
+        except (TypeError, json.JSONDecodeError):
+            return []
+        return value if isinstance(value, list) else []
 
     def set_chat_title(self, chat_id, title):
         """Persist a concise title selected by the conversation's model."""
