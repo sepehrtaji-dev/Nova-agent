@@ -9,13 +9,26 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
-from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, TaskPlanWidget
+from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, MessageWidget, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, StreamingMessageWidget, TaskPlanWidget
 
 
 class AppUIComponentTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_assistant_reply_rows_have_clear_top_spacing(self):
+        assistant = MessageWidget("nova", "Hello")
+        user = MessageWidget("user", "Hi")
+        streaming = StreamingMessageWidget()
+
+        self.assertEqual(assistant.layout().contentsMargins().top(), 16)
+        self.assertEqual(user.layout().contentsMargins().top(), 0)
+        self.assertEqual(streaming.layout().contentsMargins().top(), 16)
+
+        assistant.deleteLater()
+        user.deleteLater()
+        streaming.deleteLater()
 
     def test_shutdown_timeout_explains_which_background_worker_blocks_close(self):
         from types import SimpleNamespace

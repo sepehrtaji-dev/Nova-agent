@@ -612,8 +612,15 @@ class ToolCallingLoop:
             # deliberately truncates; counting those discarded characters here can
             # incorrectly lock a chat before the fitted request is generated.
             fitted_messages = fitted()
-            used_tokens = fixed + sum(message_tokens(item) for item in fitted_messages)
-            self._status(f"CONTEXT_USAGE:{used_tokens}:{input_budget}")
+            conversation_tokens = sum(message_tokens(item) for item in fitted_messages)
+            # The meter represents this chat's variable conversation history,
+            # not Nova's fixed system prompt and tool schemas. Those consume
+            # real context too, so subtract them from the available budget.
+            # This keeps a brand-new chat near 0% without hiding fixed overhead
+            # or weakening the actual context-full guard below.
+            conversation_budget = max(1, input_budget - fixed)
+            self._status(f"CONTEXT_USAGE:{conversation_tokens}:{conversation_budget}")
+            used_tokens = fixed + conversation_tokens
             if used_tokens >= input_budget:
                 self._status("CONTEXT_FULL")
                 answer = "This chat has reached its context limit. Start a new chat to continue."

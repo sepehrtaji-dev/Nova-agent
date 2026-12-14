@@ -943,7 +943,8 @@ class StreamingMessageWidget(QFrame):
         self.setObjectName("streamingMessage")
         self.setStyleSheet("QFrame#streamingMessage { background: transparent; border: none; }")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 29)
+        # Keep the assistant identity visually separated from the activity card above it.
+        layout.setContentsMargins(0, 16, 0, 29)
         layout.setSpacing(17)
         avatar = QLabel()
         avatar.setFixedSize(34, 34)
@@ -1267,7 +1268,8 @@ class MessageWidget(QFrame):
             QFrame#userBubble {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 10px; }}
         """)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 16)
+        # Assistant replies need a clear vertical break after the activity panel.
+        row.setContentsMargins(0, 16 if not is_user else 0, 0, 16)
         row.setSpacing(10)
         avatar = QLabel()
         avatar.setFixedSize(28, 28)

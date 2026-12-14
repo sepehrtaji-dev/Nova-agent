@@ -146,6 +146,24 @@ class ToolLoopBoundaryTests(unittest.TestCase):
             loop.run("Do a task", system_prompt="test")
 
 
+    def test_context_meter_excludes_fixed_system_and_tool_prompt_overhead(self):
+        registry = ToolRegistry()
+        register(registry, "safe_tool", lambda _payload: "ok")
+        brain = ScriptedBrain([{"content": "Hello.", "tool_calls": []}])
+        statuses = []
+        loop = ToolCallingLoop(
+            brain, registry, ConfirmingVerifier(), {"safe_tool"},
+            status=statuses.append, context_window_tokens=16384,
+        )
+
+        self.assertEqual(loop.run("Hi", system_prompt="A large but fixed system prompt"), "Hello.")
+
+        usage = next(item for item in statuses if item.startswith("CONTEXT_USAGE:"))
+        _, used, available = usage.split(":")
+        self.assertGreater(int(available), 10000)
+        self.assertLess(int(used), 20)
+        self.assertLess(int(used) * 100 / int(available), 1)
+
     def test_context_budget_full_stops_before_model_call(self):
         registry = ToolRegistry()
         register(registry, "safe_tool", lambda _payload: "ok")
