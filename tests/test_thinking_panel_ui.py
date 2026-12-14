@@ -46,17 +46,13 @@ class ThinkingPanelUnitTests(unittest.TestCase):
         self.assertEqual(panel._toggle.text(), "Hide")
         panel.deleteLater()
 
-    def test_finish_with_no_content_leaves_the_body_blank(self):
-        """A model that emits no reasoning must not leave a 'no reasoning' chip.
-
-        The panel body stays blank so the caller can retire the empty panel
-        instead of showing a confusing 'This model did not provide...' card.
-        """
+    def test_finish_with_no_public_summary_explains_why_body_is_empty(self):
+        """Do not invent reasoning; retain a factual provider-summary status."""
         panel = self._make_panel()
         panel.finish()
 
         self.assertEqual(panel._body.toPlainText(), "")
-        self.assertEqual(panel._body.placeholderText(), "")
+        self.assertIn("did not provide a separate", panel._body.placeholderText())
         self.assertFalse(panel.has_content)
         panel.deleteLater()
 
@@ -185,8 +181,8 @@ class ThinkingPanelIntegrationTests(unittest.TestCase):
             window.close()
 
 
-    def test_empty_thinking_panel_is_retired_when_the_answer_starts(self):
-        """A turn with no reasoning must not leave a 'no reasoning' chip behind."""
+    def test_empty_thinking_panel_remains_visible_after_the_answer_starts(self):
+        """Keep the Think surface visible with an honest status when no summary exists."""
         window = self._make_window()
         try:
             window.busy = True
@@ -201,13 +197,14 @@ class ThinkingPanelIntegrationTests(unittest.TestCase):
             self.assertIsNotNone(panel)
             self.assertFalse(panel.has_content)
 
-            # The first answer delta separates the panel from the reply; an
-            # empty panel must be removed from the layout, not left as a chip.
+            # The first answer delta separates the panel from the reply but
+            # retains it, explaining that no separate summary was provided.
             layout = window.chat_container_layout
             self.assertIn(panel, [layout.itemAt(i).widget() for i in range(layout.count())])
             window._separate_thinking_panel_from_reply()
             self.assertIsNone(window.thinking_panel)
-            self.assertNotIn(panel, [layout.itemAt(i).widget() for i in range(layout.count())])
+            self.assertIn(panel, [layout.itemAt(i).widget() for i in range(layout.count())])
+            self.assertIn("did not provide a separate", panel._body.placeholderText())
         finally:
             window.close()
 

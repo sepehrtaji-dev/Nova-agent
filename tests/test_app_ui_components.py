@@ -25,6 +25,30 @@ class AppUIComponentTests(unittest.TestCase):
         panel.finish()
         panel.deleteLater()
 
+    def test_thinking_panel_keeps_explanatory_status_after_empty_completion(self):
+        panel = ThinkingPanel()
+        panel.finish()
+        self.assertIn("did not provide a separate", panel._body.placeholderText())
+        self.assertFalse(panel.has_content)
+        panel.deleteLater()
+
+    def test_empty_thinking_panel_is_not_removed_after_response(self):
+        from types import SimpleNamespace
+
+        panel = mock.Mock()
+        panel.has_content = False
+        layout = mock.Mock()
+        layout.count.return_value = 1
+        window = SimpleNamespace(thinking_panel=panel, chat_container_layout=layout)
+
+        NovaWindow._separate_thinking_panel_from_reply(window)
+
+        self.assertIsNone(window.thinking_panel)
+        panel.finish.assert_called_once()
+        layout.removeWidget.assert_not_called()
+        panel.deleteLater.assert_not_called()
+        layout.insertSpacing.assert_called_once()
+
     def test_assistant_reply_rows_have_clear_top_spacing(self):
         assistant = MessageWidget("nova", "Hello")
         user = MessageWidget("user", "Hi")

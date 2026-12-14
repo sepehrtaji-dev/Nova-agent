@@ -1247,10 +1247,13 @@ class ThinkingPanel(QFrame):
             self._expanded = True
             self._body.setVisible(True)
             self._toggle.setText("Hide")
-        # When no provider summary arrived, clear the in-progress placeholder;
-        # the caller retires this empty panel instead of leaving a status card.
+        # A provider may expose native private thinking without a separate
+        # displayable summary. Keep the panel visible and explain that honestly;
+        # never substitute raw internal traces or fabricated reasoning.
         else:
-            self._body.setPlaceholderText("")
+            self._body.setPlaceholderText(
+                "The model did not provide a separate, displayable reasoning summary."
+            )
 
     @property
     def has_content(self):
@@ -3521,12 +3524,9 @@ class NovaWindow(QMainWindow):
             return
         panel.finish()
         self.thinking_panel = None
-        if not panel.has_content:
-            # No reasoning arrived this turn — remove the empty placeholder
-            # instead of leaving a "no reasoning" chip above the reply.
-            self.chat_container_layout.removeWidget(panel)
-            panel.deleteLater()
-            return
+        # Keep the panel even when the provider supplied no public summary.
+        # Its explicit status explains the absence without exposing private
+        # native traces. This keeps Think visibly observable after completion.
         # The final layout item is the stretch spacer. Insert a real layout
         # gap immediately before it so the next assistant message is separated.
         index = max(0, self.chat_container_layout.count() - 1)
