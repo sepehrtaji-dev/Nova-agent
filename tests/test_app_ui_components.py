@@ -191,8 +191,12 @@ class AppUIComponentTests(unittest.TestCase):
         label.resize(320, 100)
         label.update_height()
         wide_height = label.height()
+        wide_document_height = label.document().documentLayout().documentSize().height()
+        self.assertGreaterEqual(wide_height - wide_document_height, 14)
         label.resize(160, 100)
         label.update_height()
+        narrow_document_height = label.document().documentLayout().documentSize().height()
+        self.assertGreaterEqual(label.height() - narrow_document_height, 14)
         self.assertGreaterEqual(label.height(), wide_height)
         label.deleteLater()
 

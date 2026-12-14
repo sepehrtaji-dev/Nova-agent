@@ -316,7 +316,11 @@ class MarkdownLabel(QTextBrowser):
         text_option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.document().setDefaultTextOption(text_option)
         self.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
-        
+        # QTextBrowser can otherwise retain a non-zero minimum width from its
+        # pre-layout size hint, which makes the chat row wider than the viewport.
+        self.setMinimumWidth(0)
+        self._font_size = max(17, int(font_size))
+
         body_style = f"""
         body {{ font-family: 'Segoe UI', sans-serif; font-size: {max(17, int(font_size))}px; color: {TEXT}; line-height: 1.68; }}
         h1, h2, h3, h4 {{ color: {TEXT}; margin: 22px 0 10px 0; font-weight: 700; }}
@@ -376,12 +380,23 @@ class MarkdownLabel(QTextBrowser):
         self.document().setTextWidth(width)
         document_size = self.document().documentLayout().documentSize()
         self._last_document_width = width
-        height = int(math.ceil(document_size.height()) + 10)
-        self.setFixedHeight(max(24, height))
+        # QTextDocument's reported height can be a little tighter than the
+        # QTextBrowser viewport's actual font rasterization (notably for
+        # descenders and larger assistant fonts). Keep a small, font-aware
+        # bottom safety area so the final line is never painted into the clip.
+        vertical_safety = max(14, int(math.ceil(self._font_size * 0.75)))
+        height = int(math.ceil(document_size.height()) + vertical_safety)
+        self.setFixedHeight(max(32, height))
         self.updateGeometry()
         parent_layout = self.parentWidget().layout() if self.parentWidget() else None
         if parent_layout is not None:
             parent_layout.invalidate()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # The first queued measurement may run before QScrollArea finishes
+        # assigning the chat viewport width. Re-measure once the label is shown.
+        self._schedule_height_update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1267,6 +1282,8 @@ class MessageWidget(QFrame):
     def __init__(self, role, text, attachments=None, font_size=16, parent=None,
                  incremental=False, on_block=None):
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.setMinimumWidth(0)
         is_user = role == "user"
         self.setObjectName("userMessageRow" if is_user else "assistantMessageRow")
         self.setStyleSheet(f"""
