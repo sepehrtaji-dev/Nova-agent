@@ -18,6 +18,15 @@ class Chunk:
 
 
 class OllamaNativeThinkingTests(unittest.TestCase):
+    def test_gemma4_thinking_token_is_added_to_system_turn_when_enabled(self):
+        brain = OllamaBrain(model="gemma4:latest")
+        self.assertTrue(brain._thinking_system_prompt("Nova system prompt", True).startswith("<|think|>\n"))
+        self.assertEqual(brain._thinking_system_prompt("Nova system prompt", False), "Nova system prompt")
+
+    def test_non_gemma_models_do_not_receive_gemma_control_token(self):
+        brain = OllamaBrain(model="qwen3:8b")
+        self.assertEqual(brain._thinking_system_prompt("Nova system prompt", True), "Nova system prompt")
+
     def test_empty_capability_override_falls_back_to_fresh_probe(self):
         brain = OllamaBrain(model="model-a")
         brain.set_model_capabilities({})
@@ -102,6 +111,19 @@ class OllamaNativeThinkingTests(unittest.TestCase):
             "capabilities": ["completion"],
         }):
             self.assertFalse(brain.supports_thinking())
+
+    def test_standard_stream_inserts_gemma4_control_token_in_system_message(self):
+        brain = OllamaBrain(model="gemma4:latest")
+        chunks = [Chunk(Message(content="Answer."))]
+        with (
+            patch("model.ollama.ollama.show", return_value={
+                "thinking": {"values": [False, True], "default": True},
+                "capabilities": ["completion", "thinking"],
+            }),
+            patch("model.ollama.ollama.chat", return_value=iter(chunks)) as chat,
+        ):
+            brain.generate_stream("hi", lambda _token: None, system_prompt="Nova", think=True)
+        self.assertTrue(chat.call_args.kwargs["messages"][0]["content"].startswith("<|think|>\n"))
 
     def test_standard_stream_forwards_native_thought_callback(self):
         brain = OllamaBrain(model="gemma4:latest")

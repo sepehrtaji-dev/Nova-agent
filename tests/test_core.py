@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 from agent.core import NovaCore
@@ -1001,6 +1002,23 @@ class CoreTests(unittest.TestCase):
         core._capability_context = lambda: "CAPABILITIES"
         core._build_final_prompt = lambda **kwargs: "FINAL_ANSWER_PROMPT"
         return core
+
+    def test_vague_build_wish_is_routed_to_conversation_without_tools(self):
+        brain = FakeBrain()
+        brain.supports_tool_calls = True
+        core = self._make_conversation_core(brain)
+        core._is_task_closure_message = lambda _message: False
+        core._publish_context_usage = lambda: True
+        core._ask_conversationally = Mock(return_value="What kind of project sounds fun?")
+        core._ask_with_native_tool_calls = Mock(
+            side_effect=AssertionError("vague intent must not enter the tool loop")
+        )
+
+        response = core.ask("ok, i am bored and i want to build something small")
+
+        self.assertEqual(response, "What kind of project sounds fun?")
+        core._ask_conversationally.assert_called_once()
+        core._ask_with_native_tool_calls.assert_not_called()
 
     def test_malformed_json_like_memory_output_is_detected(self):
         self.assertTrue(

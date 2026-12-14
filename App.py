@@ -1166,9 +1166,10 @@ class ThinkingPanel(QFrame):
         self._body.setStyleSheet(f"QPlainTextEdit {{ background: transparent; color: {TEXT_MUTED}; border: none; font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 12px; }}")
         self._body.setReadOnly(True)
         self._body.setFrameShape(QFrame.NoFrame)
-        # Empty is intentional: raw native traces are private, and only an
-        # explicit provider summary is rendered in this panel.
-        self._body.setPlaceholderText("")
+        # Raw native traces are private; only an explicit provider summary is rendered.
+        self._body.setPlaceholderText(
+            "Reasoning is active. A brief summary appears only if the model provides one."
+        )
         self._body.setMaximumHeight(200)
         self._body.setMinimumHeight(60)
         root.addWidget(self._body)
@@ -1246,8 +1247,10 @@ class ThinkingPanel(QFrame):
             self._expanded = True
             self._body.setVisible(True)
             self._toggle.setText("Hide")
-        # When no reasoning arrived, leave the body blank; the caller retires
-        # an empty panel instead of leaving a "no reasoning" chip behind.
+        # When no provider summary arrived, clear the in-progress placeholder;
+        # the caller retires this empty panel instead of leaving a status card.
+        else:
+            self._body.setPlaceholderText("")
 
     @property
     def has_content(self):
@@ -3300,9 +3303,11 @@ class NovaWindow(QMainWindow):
             self.think_button.blockSignals(False)
         self.think_button.setEnabled(False)
         self.thinking_panel = None
-        # The panel mounts lazily on the first MODEL_THOUGHT_START — i.e. when
-        # the model actually emits thinking. Pre-mounting it left an empty
-        # "Thinking" card visible for models that produce no reasoning.
+        # Think is explicitly enabled by the user: show live progress even
+        # when the provider keeps its internal trace private.
+        if self.thinking_enabled:
+            self.thinking_panel = self._insert_thinking_panel()
+            self.thinking_panel.set_phase("Thinking")
         self._clear_task_plan_panel()
         execution_state = getattr(self.core, "execution_state", None)
         if isinstance(execution_state, dict):

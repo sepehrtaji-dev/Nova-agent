@@ -319,6 +319,15 @@ class OllamaBrain:
             return value
         return True
 
+    def _thinking_system_prompt(self, system_prompt, think):
+        """Apply Gemma 4's documented system-turn thinking control token."""
+        prompt = str(system_prompt or SYSTEM_PROMPT)
+        model_name = str(self.model or "").casefold().split(":", 1)[0]
+        if think is not False and model_name in {"gemma4", "gemma-4"}:
+            if not prompt.lstrip().startswith("<|think|>"):
+                return "<|think|>\n" + prompt
+        return prompt
+
     def generate_tool_turn(self, messages, tools, system_prompt=None, options=None, think=None):
         """Run one native tool-calling turn through Ollama's chat API."""
         if not self.model:
@@ -377,6 +386,7 @@ class OllamaBrain:
         }
         if think is None and self.supports_thinking():
             think = True
+        kwargs["messages"][0]["content"] = self._thinking_system_prompt(kwargs["messages"][0]["content"], think)
         if think is not None:
             kwargs["think"] = think
         response = chat_with_retries(kwargs)
@@ -464,6 +474,7 @@ class OllamaBrain:
         }
         if think is None:
             think = True if self.supports_thinking() else None
+        kwargs["messages"][0]["content"] = self._thinking_system_prompt(kwargs["messages"][0]["content"], think)
         if think is not None:
             kwargs["think"] = think
 
@@ -704,6 +715,9 @@ class OllamaBrain:
             self.model = self._discover_model()
         if not self.model:
             raise RuntimeError("No local Ollama model is available.")
+        if think is None and self.supports_thinking():
+            think = True
+        system = self._thinking_system_prompt(system, think)
 
         def env_int(name, default, minimum):
             try:

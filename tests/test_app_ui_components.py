@@ -9,13 +9,21 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
-from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, MessageWidget, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, StreamingMessageWidget, TaskPlanWidget
+from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, MessageWidget, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, StreamingMessageWidget, TaskPlanWidget, ThinkingPanel
 
 
 class AppUIComponentTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_thinking_panel_explains_when_only_private_native_trace_exists(self):
+        panel = ThinkingPanel()
+        self.assertIn("Reasoning is active", panel._body.placeholderText())
+        self.assertIn("only if the model provides one", panel._body.placeholderText())
+        self.assertFalse(panel.has_content)
+        panel.finish()
+        panel.deleteLater()
 
     def test_assistant_reply_rows_have_clear_top_spacing(self):
         assistant = MessageWidget("nova", "Hello")

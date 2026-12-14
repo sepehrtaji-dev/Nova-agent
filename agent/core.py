@@ -1550,6 +1550,29 @@ class NovaCore:
         self.short_memory.add("assistant", response)
         return response
 
+    def _ask_conversationally(self, message, instruction):
+        """Answer an exploratory message without exposing or executing tools."""
+        prompt = (
+            "You are Nova. Continue the conversation naturally.\n"
+            f"Recent conversation:\n{self._conversation_context(max_chars=8000)}\n\n"
+            f"Current user message:\n{message}\n\n"
+            f"Guidance: {instruction}\n"
+            "Do not choose a project or perform any action on the user's behalf. "
+            "Ask one focused question or offer a few concise directions, then wait."
+        )
+        system_prompt = self._identity_system_prompt() + self._conversation_personality_prompt()
+        try:
+            response = self._generate_with_native_thinking(prompt, system_prompt=system_prompt)
+        except Exception:
+            response = "What kind of small project sounds interesting to you?"
+        response = str(response or "").strip()
+        if not response:
+            response = "What kind of small project sounds interesting to you?"
+        self._extract_and_store_memory(message)
+        self._status("Done")
+        self.short_memory.add("assistant", response)
+        return response
+
     def _ask_with_native_tool_calls(self, message):
         """Use a model-driven tool/result loop when the backend supports it."""
         from agent.tool_awareness import render_for_prompt, select_tools_for_request
@@ -1595,9 +1618,19 @@ class NovaCore:
         system_prompt = self._identity_system_prompt(
             extra=(
                 "You control Nova's tools. Choose tools directly from the supplied "
-                "live registry using native function calls. Use tool calls when the "
-                "user asks you to inspect, search, create, edit, run, or otherwise "
-                "act on something. You may request multiple independent tools in "
+                "live registry using native function calls. Tool access is not "
+                "permission to act: use tools only when the CURRENT user message "
+                "clearly requests a concrete action on a sufficiently identified "
+                "target. A statement of interest, boredom, curiosity, a wish to "
+                "build something, or an exploratory thought is not an execution "
+                "request. In those cases, converse, offer a few ideas, or ask one "
+                "focused clarifying question; do not invent the project, create "
+                "files, or start a plan. Never treat a generic target such as "
+                "Targets like 'something small' or 'anything' are not selected artifacts. "
+                "Once the user selects a concrete target and asks to proceed, act "
+                "decisively without repeatedly asking for approval. Use tool calls "
+                "when the user asks you to inspect, search, create, edit, run, or "
+                "otherwise act on something. You may request multiple independent tools in "
                 "one turn. After receiving each tool result, decide what to do next; "
                 "continue until the user's goal is met or you need clarification. "
                 "The CURRENT user message is the sole source of the active goal. Prior "
@@ -1814,6 +1847,15 @@ class NovaCore:
             self._status("Done")
             self.short_memory.add("assistant", direct_evidence_answer)
             return direct_evidence_answer
+
+        from agent.intent_policy import requires_clarification_before_action
+        if requires_clarification_before_action(message):
+            self._status("Clarifying the user's goal...")
+            return self._ask_conversationally(
+                message,
+                "The user has expressed interest in building something but has not chosen a concrete artifact. "
+                "Do not create a default app, file, plan, or project. Help them choose first.",
+            )
 
         if bool(getattr(self.brain, "supports_tool_calls", False)):
             return self._ask_with_native_tool_calls(message)
