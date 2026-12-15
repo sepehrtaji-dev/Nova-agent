@@ -44,6 +44,14 @@ class RequestScopedToolTests(unittest.TestCase):
         selected = self.select("Search the web for the latest Qwen releases")
         self.assertEqual(selected, {"web_search", "web_fetch"})
 
+    def test_browser_search_synonyms_receive_web_tools(self):
+        for message in (
+            "Please Google the latest Qwen coding model",
+            "Browse the web for current Ollama support",
+            "Find out about recent Qwen releases",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self.select(message), {"web_search", "web_fetch"})
     def test_persian_web_search_receives_web_tools(self):
         selected = self.select("توی اینترنت سرچ کن و نتیجه‌ها را خلاصه کن")
         self.assertEqual(selected, {"web_search", "web_fetch"})
