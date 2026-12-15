@@ -489,6 +489,60 @@ class ToolCallingLoop:
         record_goal_result(self._goals, "write_file")
         return f"I wrote {path} myself because the model did not call the write tool."
 
+    def _finish_research_goal(self, user_message, answer, messages, tool_counts):
+        """Execute an explicit web-search goal if a model keeps returning prose.
+
+        Some tool-capable local models emit a proposed query as ordinary text
+        instead of a native tool call. After the bounded continuation attempts,
+        use that query (or the explicit user request) through the same validated
+        registry path, then return the real result to the model for synthesis.
+        """
+        goal = next((item for item in unmet_goals(self._goals) if item.key == "research"), None)
+        if (
+            goal is None
+            or "web_search" not in self.allowed_tools
+            or "web_search" in self._unavailable
+            or tool_counts.get("web_search", 0) > 0
+        ):
+            return False
+
+        candidate = ""
+        match = re.search(
+            r"(?:search\s+query|query)\s*[:：]\s*([^\r\n]+)",
+            str(answer or ""),
+            re.IGNORECASE,
+        )
+        if match:
+            candidate = match.group(1).strip().strip("\"' ")
+        query = candidate or " ".join(str(user_message or "").split())
+        if not query:
+            return False
+
+        call_id = "nova_fallback_web_search"
+        arguments = {"query": query[:500]}
+        result = self._execute_call(
+            "web_search", arguments, self._call_context(user_message, messages),
+            call_id=call_id,
+        )
+        tool_counts["web_search"] = tool_counts.get("web_search", 0) + 1
+        if not result.get("ok") or result.get("verification") != "confirmed":
+            return False
+
+        record_goal_result(self._goals, "web_search")
+        call = {
+            "id": call_id,
+            "type": "function",
+            "function": {"name": "web_search", "arguments": arguments},
+        }
+        messages.append({"role": "assistant", "content": None, "tool_calls": [call]})
+        messages.append({
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": "web_search",
+            "content": json.dumps(result, ensure_ascii=False, default=str),
+        })
+        self._status("MODEL_ANSWER_RESET")
+        return True
     def _record_plan(self, output):
         """Remember the model's task checklist and publish it to the UI."""
         try:
@@ -746,6 +800,10 @@ class ToolCallingLoop:
                             "'failed' with update_plan and say why in your final answer. "
                             "Do not only describe what you would do; do it."
                         ).replace("  ", " ")})
+                        continue
+                    if missing and self._finish_research_goal(
+                        user_message, answer, messages, tool_counts
+                    ):
                         continue
                     if missing:
                         finished = self._finish_file_goal(user_message, messages)
