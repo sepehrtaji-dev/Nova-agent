@@ -1744,7 +1744,7 @@ class NovaCore:
                 "- When the user explicitly asks to open or focus an installed "
                 "application and desktop is in the current live tool set, call the "
                 "desktop tool with the requested application name. Do not claim the "
-                "application was opened without a successful tool result.\\n"
+                "application was opened without a successful tool result.\n"
                 "- Match the tool schema exactly. Supply only supported arguments; "
                 "do not invent parameters or capabilities. If a required value is "
                 "unknown, ask rather than fabricate it.\n"
