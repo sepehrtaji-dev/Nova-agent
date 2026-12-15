@@ -45,28 +45,179 @@ def settings_path() -> Path:
     return home / "settings.json"
 
 
+def _secret_path(path=None) -> Path:
+    settings_file = Path(path) if path is not None else settings_path()
+    return settings_file.with_name("secrets.dat")
+
+
+def _protect_secret_bytes(data: bytes) -> bytes:
+    """Encrypt secret data with the current Windows user's DPAPI identity."""
+    if os.name != "nt":
+        return data
+    import ctypes
+    from ctypes import wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    source = ctypes.create_string_buffer(data)
+    source_blob = DataBlob(len(data), ctypes.cast(source, ctypes.POINTER(ctypes.c_byte)))
+    output_blob = DataBlob()
+    if not ctypes.windll.crypt32.CryptProtectData(
+        ctypes.byref(source_blob), "Nova API credentials", None, None, None, 1,
+        ctypes.byref(output_blob),
+    ):
+        raise OSError("Windows DPAPI could not protect Nova API credentials.")
+    try:
+        return ctypes.string_at(output_blob.pbData, output_blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(output_blob.pbData)
+
+
+def _unprotect_secret_bytes(data: bytes) -> bytes:
+    """Decrypt DPAPI data for the same Windows user; non-Windows uses mode 0600."""
+    if os.name != "nt":
+        return data
+    import ctypes
+    from ctypes import wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    source = ctypes.create_string_buffer(data)
+    source_blob = DataBlob(len(data), ctypes.cast(source, ctypes.POINTER(ctypes.c_byte)))
+    output_blob = DataBlob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(source_blob), None, None, None, None, 1, ctypes.byref(output_blob)
+    ):
+        raise OSError("Windows DPAPI could not unlock Nova API credentials.")
+    try:
+        return ctypes.string_at(output_blob.pbData, output_blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(output_blob.pbData)
+
+
+def _read_secret_store(path=None) -> dict:
+    try:
+        raw = _secret_path(path).read_bytes()
+        value = json.loads(_unprotect_secret_bytes(raw).decode("utf-8"))
+        if not isinstance(value, dict):
+            return {}
+        profiles = value.get("remote_profiles")
+        return {
+            "api_key": str(value.get("api_key") or ""),
+            "remote_profiles": profiles if isinstance(profiles, dict) else {},
+        }
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {"api_key": "", "remote_profiles": {}}
+
+
+def _write_secret_store(secrets: dict, path=None):
+    target = _secret_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(secrets, ensure_ascii=False).encode("utf-8")
+    protected = _protect_secret_bytes(raw)
+    descriptor, temp_name = tempfile.mkstemp(
+        prefix=target.name + ".", suffix=".tmp", dir=str(target.parent)
+    )
+    _restrict(Path(temp_name))
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(protected)
+        os.replace(temp_name, target)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+    _restrict(target)
+
+
+def _write_settings_file(path: Path, values: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+    )
+    _restrict(Path(temp_name))
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(values, handle, indent=2)
+            handle.write("\n")
+        os.replace(temp_name, path)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+    _restrict(path)
+
+
+def _parse_remote_profiles(raw):
+    try:
+        profiles = json.loads(raw or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return [dict(item) for item in profiles if isinstance(item, dict)] if isinstance(profiles, list) else []
+
+
 def load_settings() -> dict:
-    """Return stored settings merged over the defaults. Never raises."""
+    """Load settings and restore API credentials from the protected secret store."""
     values = dict(DEFAULT_SETTINGS)
     path = settings_path()
+    stored = {}
     try:
         with path.open("r", encoding="utf-8") as handle:
             stored = json.load(handle)
         if isinstance(stored, dict):
             for key in DEFAULT_SETTINGS:
-                if key in stored and isinstance(stored[key], str):
+                if key not in {"api_key", "remote_models"} and isinstance(stored.get(key), str):
                     values[key] = stored[key]
+            if isinstance(stored.get("remote_models"), str):
+                values["remote_models"] = stored["remote_models"]
     except (OSError, json.JSONDecodeError):
-        pass
-    # 16px and 18px were Nova's previous defaults. Promote those legacy
-    # defaults to 19px while preserving explicit larger/smaller user choices.
+        stored = {}
+
+    secrets = _read_secret_store(path)
+    profiles = _parse_remote_profiles(values.get("remote_models", "[]"))
+    legacy_api_key = str(stored.get("api_key") or "") if isinstance(stored, dict) else ""
+    legacy_profile_keys = {}
+    migrated = bool(legacy_api_key)
+    for profile in profiles:
+        profile_id = str(profile.get("id") or "").strip()
+        profile_key = str(profile.pop("api_key", "") or "")
+        if profile_id and profile_key:
+            legacy_profile_keys[profile_id] = profile_key
+            migrated = True
+
+    if legacy_api_key:
+        secrets["api_key"] = legacy_api_key
+    if legacy_profile_keys:
+        profile_secrets = dict(secrets.get("remote_profiles") or {})
+        profile_secrets.update(legacy_profile_keys)
+        secrets["remote_profiles"] = profile_secrets
+    if migrated:
+        _write_secret_store(secrets, path)
+        sanitized = dict(stored)
+        sanitized.pop("api_key", None)
+        sanitized["remote_models"] = json.dumps(profiles, ensure_ascii=False)
+        _write_settings_file(path, sanitized)
+
+    values["api_key"] = str(secrets.get("api_key") or "")
+    profile_secrets = secrets.get("remote_profiles") or {}
+    for profile in profiles:
+        profile_id = str(profile.get("id") or "").strip()
+        profile["api_key"] = str(profile_secrets.get(profile_id) or "")
+    values["remote_models"] = json.dumps(profiles, ensure_ascii=False)
+
     if values.get("assistant_font_size") in {"16", "18"}:
         values["assistant_font_size"] = "19"
     return values
 
 
 def save_settings(settings: dict) -> tuple[bool, str]:
-    """Persist settings. Returns (ok, message). Never raises."""
+    """Persist settings separately from protected API credentials."""
     if not isinstance(settings, dict):
         return False, "settings must be a mapping"
 
@@ -77,29 +228,22 @@ def save_settings(settings: dict) -> tuple[bool, str]:
 
     path = settings_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Use a unique, pre-restricted temp file. The previous fixed
-        # "settings.tmp" name wrote the API key with default (world-readable on
-        # some systems) permissions until the post-replace chmod ran, and two
-        # concurrent savers could os.replace a partially-written file.
-        descriptor, temp_name = tempfile.mkstemp(
-            prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
-        )
-        _restrict(Path(temp_name))
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(merged, handle, indent=2)
-                handle.write("\n")
-            os.replace(temp_name, path)
-        except Exception:
-            try:
-                os.unlink(temp_name)
-            except OSError:
-                pass
-            raise
-        _restrict(path)
+        profiles = _parse_remote_profiles(merged.get("remote_models", "[]"))
+        profile_secrets = {}
+        for profile in profiles:
+            profile_id = str(profile.get("id") or "").strip()
+            profile_key = str(profile.pop("api_key", "") or "")
+            if profile_id and profile_key:
+                profile_secrets[profile_id] = profile_key
+        secrets = {
+            "api_key": str(merged.pop("api_key", "") or ""),
+            "remote_profiles": profile_secrets,
+        }
+        _write_secret_store(secrets, path)
+        merged["remote_models"] = json.dumps(profiles, ensure_ascii=False)
+        _write_settings_file(path, merged)
         return True, f"Saved to {path}"
-    except OSError as exc:
+    except (OSError, ValueError, TypeError) as exc:
         return False, f"Could not save settings: {exc}"
 
 
