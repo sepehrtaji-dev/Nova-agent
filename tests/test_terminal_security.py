@@ -1,6 +1,6 @@
 import unittest
 
-from tools.terminal import TerminalTool
+from tools.terminal import TerminalTool, _terminate_process_tree
 
 
 class TerminalSecurityTests(unittest.TestCase):
@@ -282,7 +282,10 @@ class TerminalSecurityTests(unittest.TestCase):
                 self.killed = True
 
         process = FakeProcess()
-        with mock.patch("tools.terminal.subprocess.Popen", return_value=process):
+        with (
+            mock.patch("tools.terminal.subprocess.Popen", return_value=process),
+            mock.patch("tools.terminal.subprocess.run") as kill_tree,
+        ):
             if __import__("os").name == "nt":
                 with self.assertRaises(GenerationCancelled):
                     self.tool.run(
@@ -290,6 +293,8 @@ class TerminalSecurityTests(unittest.TestCase):
                         cancel_event=event,
                     )
                 self.assertTrue(process.killed)
+                self.assertEqual(kill_tree.call_args.args[0][:2], ["taskkill", "/PID"])
+                self.assertIn("/T", kill_tree.call_args.args[0])
             else:
                 with mock.patch("tools.terminal.os.getpgid", return_value=12345):
                     with mock.patch("tools.terminal.os.killpg") as kill_group:
@@ -301,6 +306,26 @@ class TerminalSecurityTests(unittest.TestCase):
                     kill_group.assert_called_once()
         self.assertEqual(process.calls, 2)  # initial poll plus bounded pipe drain
 
+
+    def test_windows_termination_uses_taskkill_tree_mode(self):
+        from unittest.mock import patch
+
+        class FakeProcess:
+            pid = 12345
+            def __init__(self):
+                self.killed = False
+            def kill(self):
+                self.killed = True
+
+        process = FakeProcess()
+        with patch("tools.terminal.subprocess.run") as kill_tree:
+            _terminate_process_tree(process, windows=True)
+
+        args = kill_tree.call_args.args[0]
+        self.assertEqual(args, ["taskkill", "/PID", "12345", "/T", "/F"])
+        self.assertTrue(process.killed)
+        self.assertEqual(kill_tree.call_args.kwargs["timeout"], 3)
+        self.assertFalse(kill_tree.call_args.kwargs["check"])
 
     def test_timeout_message_uses_real_newlines(self):
         import os
@@ -321,6 +346,7 @@ class TerminalSecurityTests(unittest.TestCase):
         base_patches = (
             patch("tools.terminal.subprocess.Popen", return_value=process),
             patch("tools.terminal.time.monotonic", side_effect=[0.0, 21.0]),
+            patch("tools.terminal.subprocess.run"),
         )
         with base_patches[0], base_patches[1]:
             if os.name == "nt":
