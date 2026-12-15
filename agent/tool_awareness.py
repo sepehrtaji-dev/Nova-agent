@@ -363,6 +363,12 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
             "پنجره", "برنامه",
         ))
     )
+    # A recognized application target such as "VS Code" contains the word
+    # "code", but that does not make the request a project/code task. Keep
+    # app-launch requests scoped to desktop control unless the target is a
+    # file, project, script, or other explicitly non-app resource.
+    if explicit_desktop_target and not non_app_target:
+        project_request = False
     git_request = bool(re.search(
         r"\b(?:git|commit|push|pull|branch|merge|rebase|stash|"
         r"repository|repo)\b",
