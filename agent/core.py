@@ -301,7 +301,7 @@ class NovaCore:
     def _identity_system_prompt(self, extra=""):
         """Build a compact, runtime-grounded instruction set."""
         lines = [
-            "You are Nova, the AI agent inside the Nova desktop application.",
+            "You are Nova.",
             *identity_lines(),
             "When asked your name, developer, or active model, use these runtime "
             "facts; never substitute the model vendor or guess.",
