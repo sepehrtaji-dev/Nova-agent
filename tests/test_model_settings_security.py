@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from config.model_settings import load_settings, remote_ready, save_settings
+from config.model_settings import apply_to_environment, load_settings, remote_ready, save_settings
 
 
 class ModelSettingsSecretTests(unittest.TestCase):
@@ -44,6 +44,25 @@ class ModelSettingsSecretTests(unittest.TestCase):
                 self.assertEqual(
                     restored_profiles[0]["api_key"], "profile-secret-value"
                 )
+
+    def test_api_protocol_is_scoped_to_the_active_remote_profile(self):
+        remote = {
+            "provider": "remote",
+            "active_remote_model_id": "responses-profile",
+            "remote_models": json.dumps([{
+                "id": "responses-profile",
+                "provider": "openai",
+                "model": "gpt-6.3-astra",
+                "base_url": "https://api.openai.com/v1",
+                "api_key": "profile-secret",
+                "protocol": "responses",
+            }]),
+        }
+        with patch.dict(os.environ, {"NOVA_API_PROTOCOL": "chat_completions"}, clear=True):
+            apply_to_environment(remote)
+            self.assertEqual(os.environ["NOVA_API_PROTOCOL"], "responses")
+            apply_to_environment({"provider": "local", "local_model": "qwen2.5-coder:14b"})
+            self.assertNotIn("NOVA_API_PROTOCOL", os.environ)
 
     def test_remote_ready_uses_the_selected_saved_profile_credentials(self):
         settings = {
