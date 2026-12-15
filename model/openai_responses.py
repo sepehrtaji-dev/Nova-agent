@@ -49,6 +49,25 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
                 })
                 continue
             if role == "assistant" and isinstance(item.get("tool_calls"), list):
+                provider_content = item.get("provider_content")
+                if isinstance(provider_content, list) and provider_content:
+                    retained_ids = {
+                        str(call.get("id", ""))
+                        for call in item["tool_calls"]
+                        if isinstance(call, dict)
+                    }
+                    # Stateless Responses conversations must replay the
+                    # provider's reasoning items as well as function calls.
+                    for block in provider_content:
+                        if not isinstance(block, dict):
+                            continue
+                        if (
+                            block.get("type") == "function_call"
+                            and str(block.get("call_id") or block.get("id") or "") not in retained_ids
+                        ):
+                            continue
+                        result.append(block)
+                    continue
                 text = item.get("content")
                 if isinstance(text, str) and text:
                     result.append({"role": "assistant", "content": text})
@@ -191,6 +210,9 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
                 "response_id": data.get("id"),
                 "usage": data.get("usage", {}),
             },
+            # Preserve opaque provider items (especially reasoning items) so
+            # the next stateless request can replay the complete response.
+            "provider_content": data.get("output", []),
         }
 
     def generate_tool_turn_stream(
