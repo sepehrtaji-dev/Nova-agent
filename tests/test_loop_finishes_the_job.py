@@ -101,6 +101,24 @@ class FinishTheJobTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["tool"], "web_search")
         self.assertIn("latest Qwen coding model", json.dumps(result))
+    def test_search_is_executed_when_model_repeatedly_returns_only_a_query(self):
+        request = "Please search for the latest Qwen coding model."
+        brain = ScriptedBrain([
+            {"content": "Search query: latest Qwen coding model", "tool_calls": []},
+            {"content": "Search query: latest Qwen coding model", "tool_calls": []},
+            {"content": "Search query: latest Qwen coding model", "tool_calls": []},
+            {"content": "Search query: latest Qwen coding model", "tool_calls": []},
+            {"content": "The search returned current results.", "tool_calls": []},
+        ])
+        answer, _ = run_loop(brain, make_registry({}), request=request)
+        self.assertEqual(answer, "The search returned current results.")
+        self.assertEqual(len(brain.seen), 5)
+        tool_messages = [m for m in brain.seen[4][0] if m.get("role") == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        result = json.loads(tool_messages[0]["content"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["tool"], "web_search")
+        self.assertIn("latest Qwen coding model", json.dumps(result))
     def test_search_then_announcement_is_not_accepted_and_the_file_gets_written(self):
         captured = {}
         brain = ScriptedBrain([
