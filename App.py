@@ -1662,6 +1662,21 @@ class ModelSettingsDialog(QDialog):
             hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; border: none; background: transparent;")
             layout.addWidget(hint)
 
+        recommended = QLabel(
+            "RECOMMENDED AGENT MODELS  ·  Ollama\n"
+            "Qwen2.5-Coder 14B  ·  qwen2.5-coder:14b-q4-8k\n"
+            "GPT-OSS 20B  ·  gpt-oss:20b\n"
+            "Gemma 4  ·  gemma4\n"
+            "Qwen4 35B-A3B  ·  qwen4:35b-a3b (high-memory model)\n"
+            "Remote: Claude and other configured API models are supported."
+        )
+        recommended.setWordWrap(True)
+        recommended.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; border: none; "
+            "background: transparent; padding: 5px 0;"
+        )
+        layout.addWidget(recommended)
+
         self.remote_radio = QRadioButton("Remote API  ·  OpenAI-compatible")
         layout.addWidget(self.remote_radio)
 
