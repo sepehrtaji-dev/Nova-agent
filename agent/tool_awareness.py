@@ -303,37 +303,59 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
     web_request = bool(re.search(
         r"\b(?:web|internet|online|news|sources?|citations?|research|look\s+up|search)\b",
         text,
+    )) or any(phrase in text for phrase in (
+        "سرچ", "جستجو", "جست‌وجو", "توی اینترنت", "در اینترنت", "در وب",
+        "آنلاین", "تحقیق کن", "خبرهای جدید",
     ))
     project_request = bool(re.search(
         r"\b(?:file|folder|project|repo|repository|code|codebase|script|app|program|"
         r"test|terminal|command|workspace|calculator|todo|to-do)\b",
         text,
+    )) or any(phrase in text for phrase in (
+        "فایل", "پوشه", "پروژه", "کد", "برنامه", "اسکریپت", "ترمینال",
+        "دسکتاپ", "ماشین حساب", "تودو",
     ))
     explicit_write = bool(re.search(
         r"\b(?:create|build|implement|make|write|generate|edit|update|"
         r"modify|fix|debug|repair|save|export)\b",
         text,
+    )) or any(phrase in text for phrase in (
+        "بساز", "ایجاد کن", "درست کن", "بنویس", "ویرایش کن", "تغییر بده",
+        "اصلاح کن", "فیکس کن", "رفع کن", "برطرف کن", "ذخیره کن",
     ))
     terminal_request = bool(re.search(
         r"\b(?:run|execute|test|build|compile|install|terminal|command|"
         r"pytest|unittest|lint|typecheck)\b",
         text,
+    )) or any(phrase in text for phrase in (
+        "اجرا کن", "ران کن", "تست کن", "کامپایل کن", "نصب کن",
+        "ترمینال", "دستور",
     ))
     desktop_request = bool(re.search(
         r"\b(?:desktop|open|launch|focus)\b[^.!?\n]{0,40}"
         r"\b(?:app|application|window|program)\b",
         text,
-    ))
+    )) or (
+        "دسکتاپ" in text
+        and any(phrase in text for phrase in (
+            "باز کن", "اجرا کن", "کنترل کن", "کلیک کن", "روی دسکتاپ",
+            "پنجره", "برنامه",
+        ))
+    )
     git_request = bool(re.search(
         r"\b(?:git|commit|push|pull|branch|merge|rebase|stash|"
         r"repository|repo)\b",
         text,
     ))
-    explicit_web_scope = bool(re.search(r"\b(?:web|internet|online)\b", text))
+    explicit_web_scope = bool(re.search(r"\b(?:web|internet|online)\b", text)) or any(
+        phrase in text for phrase in ("اینترنت", "وب", "آنلاین")
+    )
     if (github_request or project_request or git_request) and not explicit_web_scope:
         # "Search this repo" and "search GitHub" are local/repository searches,
         # not requests to browse the public web.
-        if re.search(r"\bsearch\b", text):
+        if re.search(r"\bsearch\b", text) or any(
+            phrase in text for phrase in ("سرچ", "جستجو", "جست‌وجو")
+        ):
             web_request = False
     if (
         not web_request
