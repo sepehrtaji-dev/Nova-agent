@@ -80,6 +80,35 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
             },
         ])
 
+    def test_replays_provider_reasoning_items_with_matching_function_calls(self):
+        messages = [{
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{
+                "id": "call-keep",
+                "function": {"name": "web_search", "arguments": {"query": "Nova"}},
+            }],
+            "provider_content": [
+                {"type": "reasoning", "id": "rs_1", "summary": []},
+                {
+                    "type": "function_call",
+                    "call_id": "call-keep",
+                    "name": "web_search",
+                    "arguments": "{\\"query\\":\\"Nova\\"}",
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call-drop",
+                    "name": "delete_file",
+                    "arguments": "{}",
+                },
+            ],
+        }]
+        replayed = self.brain._responses_input(messages)
+        self.assertEqual([item["type"] for item in replayed], ["reasoning", "function_call"])
+        self.assertEqual(replayed[0]["id"], "rs_1")
+        self.assertEqual(replayed[1]["call_id"], "call-keep")
+
     def test_sends_responses_payload_and_normalizes_function_call(self):
         response = {
             "id": "resp_123",
