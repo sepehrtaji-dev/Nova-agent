@@ -44,6 +44,14 @@ class RequestScopedToolTests(unittest.TestCase):
         selected = self.select("Search the web for the latest Qwen releases")
         self.assertEqual(selected, {"web_search", "web_fetch"})
 
+    def test_persian_web_search_receives_web_tools(self):
+        selected = self.select("توی اینترنت سرچ کن و نتیجه‌ها را خلاصه کن")
+        self.assertEqual(selected, {"web_search", "web_fetch"})
+
+    def test_persian_desktop_request_receives_desktop_tool(self):
+        selected = self.select("برنامه را روی دسکتاپ باز کن")
+        self.assertIn("desktop", selected)
+
     def test_coding_task_receives_project_tools_not_unrelated_services(self):
         selected = self.select("Let's build a small calculator app")
         self.assertTrue({"read_file", "find_files", "list_files", "write_file", "edit_file", "terminal"} <= selected)
