@@ -38,7 +38,7 @@ _EXPLICIT_REQUEST = re.compile(
     r"let['’]s\s+|go\s+ahead\s+and\s+|now\s+)?"
     r"(?:create|build|implement|make|write|generate|edit|update|modify|"
     r"fix|debug|repair|run|execute|test|install|open|read|inspect|review|"
-    r"search|look\s+up|research|fetch|find|list|show|compare|commit|push|pull|"
+    r"search|look\s+up|look\s+for|research|browse|google|find\s+out|fetch|find|list|show|compare|commit|push|pull|"
     r"branch|merge|delete|remove|rename|move|save|export|launch|dispatch|rerun|cancel|publish)\b",
     re.IGNORECASE,
 )
