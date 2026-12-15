@@ -331,16 +331,23 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         "اجرا کن", "ران کن", "تست کن", "کامپایل کن", "نصب کن",
         "ترمینال", "دستور",
     ))
-    explicit_desktop_target = bool(re.search(
+    desktop_target_match = re.search(
         r"\b(?:open|launch|focus|start|switch\s+to)\s+"
         r"(?:(?:the|a|an|my)\s+)?[a-z0-9][\w.+#-]*(?:\s+[a-z0-9][\w.+#-]*){0,2}\b",
         text,
-    ))
-    non_app_target = bool(re.search(
-        r"\b(?:file|folder|project|repo|repository|document|terminal|command|"
-        r"script|code|website|webpage|url|link|chat|conversation|settings)\b",
-        text,
-    ))
+    )
+    explicit_desktop_target = bool(desktop_target_match)
+    non_app_target = bool(
+        desktop_target_match
+        and (
+            re.search(
+                r"\b(?:file|folder|project|repo|repository|document|terminal|command|"
+                r"script|code|website|webpage|url|link|chat|conversation|settings)\b",
+                desktop_target_match.group(0),
+            )
+            or re.search(r"\.[a-z0-9]{1,8}\b", desktop_target_match.group(0))
+        )
+    )
     desktop_request = bool(re.search(
         r"\b(?:desktop|open|launch|focus)\b[^.!?\n]{0,40}"
         r"\b(?:app|application|window|program)\b",
