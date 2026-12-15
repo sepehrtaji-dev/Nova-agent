@@ -2795,6 +2795,11 @@ class NovaWindow(QMainWindow):
         self._probe_model_capabilities()
 
     def _render_current_chat(self):
+        # These widgets belong to the previously rendered transcript. Clear the
+        # references before scheduling their Qt widgets for deletion so later
+        # stream events cannot append into a detached panel or message.
+        self.thinking_panel = None
+        self.streaming_message = None
         self.task_plan_panel = None
         self.activity_panel = None
         messages = self._restore_core_memory(self.current_chat_id) if self.current_chat_id else []
