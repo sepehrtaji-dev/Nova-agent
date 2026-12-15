@@ -31,7 +31,7 @@ _NEGATED = re.compile(r"\b(?:don'?t|do not|without|never|no need to|not)\b[^.!?\
 _WEB = re.compile(
     r"\b(?:search(?:\s+the)?\s+(?:web|internet|online|net)|"
     r"browse(?:\s+the)?\s+(?:web|internet|online)|google|look\s?up|research|"
-    r"find\s+(?:me\s+)?(?:sources?|articles?|websites?)|find\\s+out)\b|"
+    r"find\s+(?:me\s+)?(?:sources?|articles?|websites?)|find\s+out)\b|"
     r"\bsearch\s+(?:for|about)\b",
     re.IGNORECASE,
 )
