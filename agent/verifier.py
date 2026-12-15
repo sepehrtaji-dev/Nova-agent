@@ -1122,6 +1122,48 @@ class Verifier:
         )
 
 
+    def _verify_spawn_subagent(self, tool_input, tool_result):
+        """Trust only a child result that explicitly reports a completed run."""
+        try:
+            payload = json.loads(tool_result)
+        except (TypeError, json.JSONDecodeError):
+            return VerificationResult(
+                "failed", str(tool_result)[:400],
+                "Subagent returned an invalid result payload.",
+            )
+        if not isinstance(payload, dict):
+            return VerificationResult(
+                "failed", str(tool_result)[:400],
+                "Subagent returned an invalid result object.",
+            )
+        status = str(payload.get("status") or "").casefold()
+        result = str(payload.get("result") or "")
+        if status == "completed" and payload.get("completed") is True and result.strip():
+            basis = str(payload.get("completion_basis") or "child_run_state")
+            return VerificationResult(
+                "confirmed",
+                f"Completion basis: {basis}; result length: {len(result)} characters.",
+                "Subagent returned a non-empty result and explicitly reported completion.",
+            )
+        if status in {"failed", "cancelled", "needs_attention"}:
+            run_state = payload.get("run_state")
+            detail = ""
+            if isinstance(run_state, dict):
+                detail = str(run_state.get("answer") or run_state.get("status") or "")
+            if not detail:
+                detail = str(payload.get("error") or status)
+            return VerificationResult(
+                "failed",
+                str(detail)[:400],
+                f"Subagent did not complete its delegated task ({status}).",
+            )
+        return VerificationResult(
+            "unverifiable",
+            str(payload)[:400],
+            "Subagent result did not contain an explicit, verifiable completion state.",
+        )
+
+
     def _verify_github(self, tool_input, tool_result):
         """Require the GitHub CLI's explicit successful exit status."""
         if "GITHUB_STATUS: ERROR" in tool_result:
