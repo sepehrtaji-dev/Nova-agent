@@ -240,5 +240,22 @@ class ThinkingPanelIntegrationTests(unittest.TestCase):
             window.close()
 
 
+    def test_chat_rerender_clears_transient_generation_widget_references(self):
+        window = self._make_window()
+        try:
+            window.thinking_panel = window._insert_thinking_panel()
+            window.streaming_message = window._ensure_streaming_message()
+            window._insert_task_plan_panel()
+            window._insert_activity_panel()
+
+            window._render_current_chat()
+
+            self.assertIsNone(window.thinking_panel)
+            self.assertIsNone(window.streaming_message)
+            self.assertIsNone(window.task_plan_panel)
+            self.assertIsNone(window.activity_panel)
+        finally:
+            window.close()
+
 if __name__ == "__main__":
     unittest.main()
