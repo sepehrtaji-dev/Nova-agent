@@ -126,6 +126,31 @@ class EffortAwareBrainTests(unittest.TestCase):
             "high",
         )
 
+    def test_advertised_missing_tool_support_disables_native_tool_loop(self):
+        class ModelWithoutTools:
+            def generate(self, prompt, **kwargs):
+                return "hello"
+
+            def generate_tool_turn(self, **kwargs):
+                return {"content": "not used", "tool_calls": []}
+
+            def get_model_capabilities(self):
+                return {"supports_tool_calls": False}
+
+        wrapped = EffortAwareBrain(ModelWithoutTools())
+        self.assertFalse(wrapped.supports_tool_calls)
+
+    def test_advertised_tool_support_enables_native_tool_loop(self):
+        class ModelWithTools:
+            def generate_tool_turn(self, **kwargs):
+                return {"content": "", "tool_calls": []}
+
+            def get_model_capabilities(self):
+                return {"supports_tool_calls": True}
+
+        wrapped = EffortAwareBrain(ModelWithTools())
+        self.assertTrue(wrapped.supports_tool_calls)
+
     def test_native_tool_calls_are_detected_only_when_backend_supports_them(self):
         class PlainBrain:
             def generate(self, prompt, **kwargs):
