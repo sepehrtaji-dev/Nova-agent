@@ -161,6 +161,7 @@ def openai_compatible_model_capabilities(model, supported_parameters=None, base_
     documented_levels = {
         # Exact model-page enums. Never add unsupported values such as
         # "none" or "minimal" to a model which rejects them.
+        "gpt-6.3-astra": ("low", "medium", "high", "xhigh", "max"),
         "gpt-6.2-astra": ("low", "medium", "high", "xhigh", "max"),
         "gpt-6.2-sol": ("low", "medium", "high", "xhigh", "max"),
         "gpt-6.1-sol": ("low", "medium", "high", "xhigh", "max"),
