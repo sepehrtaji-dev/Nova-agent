@@ -62,6 +62,19 @@ class ModelCapabilityTests(unittest.TestCase):
         self.assertTrue(capabilities["can_disable_thinking"])
         self.assertEqual(supported_effort_levels(capabilities), ())
 
+    def test_ollama_native_tool_support_comes_from_api_show_capabilities(self):
+        supported = ollama_model_capabilities({
+            "capabilities": ["completion", "tools", "thinking"],
+        })
+        unsupported = ollama_model_capabilities({
+            "capabilities": ["completion", "thinking"],
+        })
+        unknown = ollama_model_capabilities({"thinking": {}})
+
+        self.assertTrue(supported["supports_tool_calls"])
+        self.assertFalse(unsupported["supports_tool_calls"])
+        self.assertIsNone(unknown["supports_tool_calls"])
+
     def test_ollama_effort_levels_follow_show_metadata_order_and_default(self):
         capabilities = ollama_model_capabilities({
             "thinking": {"values": ["high", "low"], "default": "high"},
