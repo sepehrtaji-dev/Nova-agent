@@ -415,6 +415,8 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         effort = options.get("reasoning_effort") or options.get("effort")
         if effort:
             payload["reasoning"] = {"effort": str(effort)}
+        if options.get("show_reasoning"):
+            payload.setdefault("reasoning", {})["summary"] = "auto"
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
         response = self._stream_response(
@@ -447,6 +449,8 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         effort = options.get("reasoning_effort") or options.get("effort")
         if effort:
             payload["reasoning"] = {"effort": str(effort)}
+        if options.get("show_reasoning"):
+            payload.setdefault("reasoning", {})["summary"] = "auto"
         response = self._stream_response(
             payload,
             on_token=on_token,
