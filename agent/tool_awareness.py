@@ -301,7 +301,7 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
                     selected.add(name)
 
     web_request = bool(re.search(
-        r"\b(?:web|internet|online|news|sources?|citations?|research|look\s+up|search)\b",
+        r"\b(?:web|internet|online|news|sources?|citations?|research|look\s+up|look\s+for|search|google|browse|find\s+out)\b",
         text,
     )) or any(phrase in text for phrase in (
         "سرچ", "جستجو", "جست‌وجو", "توی اینترنت", "در اینترنت", "در وب",
