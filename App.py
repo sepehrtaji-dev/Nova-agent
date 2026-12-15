@@ -2577,6 +2577,19 @@ class NovaWindow(QMainWindow):
         messages = self.chat_store.get_messages(chat_id)
         restore_context = getattr(self.chat_store, "get_conversation_context", None)
         saved_context = restore_context(chat_id) if callable(restore_context) else []
+        restore_state = getattr(self.chat_store, "get_execution_state", None)
+        saved_state = restore_state(chat_id) if callable(restore_state) else {}
+        # A core may be reused while the user changes chats. Always replace
+        # the previous chat's execution state, including when the new chat has
+        # no saved state, so a completed task cannot leak across conversations.
+        self.core.execution_state = {
+            "last_plan": None,
+            "verified_tools": [],
+            "last_verified": None,
+            "last_run_state": None,
+        }
+        if isinstance(saved_state, dict):
+            self.core.execution_state.update(saved_state)
         if saved_context:
             # Tool calls/results and provider-specific fields are part of the
             # conversation, not disposable UI events. Restore them verbatim.
@@ -2601,6 +2614,10 @@ class NovaWindow(QMainWindow):
             messages = getattr(getattr(self.core, "short_memory", None), "messages", [])
             if isinstance(messages, list):
                 save_context(self.current_chat_id, messages)
+        save_state = getattr(self.chat_store, "save_execution_state", None)
+        execution_state = getattr(self.core, "execution_state", None)
+        if callable(save_state) and isinstance(execution_state, dict):
+            save_state(self.current_chat_id, execution_state)
 
     def _refresh_chat_history(self):
         self.chat_list.blockSignals(True)
@@ -3440,6 +3457,12 @@ class NovaWindow(QMainWindow):
                 return
             if isinstance(plan, dict) and isinstance(plan.get("steps"), list):
                 self._insert_task_plan_panel().set_plan(plan)
+                execution_state = getattr(self.core, "execution_state", None)
+                if isinstance(execution_state, dict):
+                    execution_state["last_plan"] = plan
+                    save_state = getattr(self.chat_store, "save_execution_state", None)
+                    if callable(save_state) and self.current_chat_id:
+                        save_state(self.current_chat_id, execution_state)
             return
         if message.startswith("TASK_RUN_STATE:"):
             try:
@@ -3450,6 +3473,9 @@ class NovaWindow(QMainWindow):
                 execution_state = getattr(self.core, "execution_state", None)
                 if isinstance(execution_state, dict):
                     execution_state["last_run_state"] = state
+                    save_state = getattr(self.chat_store, "save_execution_state", None)
+                    if callable(save_state) and self.current_chat_id:
+                        save_state(self.current_chat_id, execution_state)
             return
         if message.startswith("MODEL_ANSWER_DELTA:"):
             if not self._answer_started:
