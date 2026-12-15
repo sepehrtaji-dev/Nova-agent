@@ -1,0 +1,211 @@
+"""OpenAI Responses API adapter for reasoning models that require it for tools.
+
+The adapter intentionally shares the OpenAI-compatible settings and model
+interface, but uses the Responses API wire format for native function calls.
+"""
+from __future__ import annotations
+
+import json
+import ssl
+import urllib.error
+import urllib.request
+
+from model.remote import (
+    OpenAICompatibleBrain,
+    RemoteBrainError,
+    _DEFAULT_SYSTEM_PROMPT,
+    _rate_limit_hint,
+    _scrub,
+)
+
+
+def requires_responses_tool_calling(model: str) -> bool:
+    """Return true for OpenAI model families documented as Responses-only for tools."""
+    name = str(model or "").strip().casefold().split("/")[-1]
+    required = (
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+    )
+    return any(name == prefix or name.startswith(prefix + "-") for prefix in required)
+
+
+class OpenAIResponsesBrain(OpenAICompatibleBrain):
+    """OpenAI Responses API adapter with Nova's normalized tool-call contract."""
+
+    def _responses_input(self, messages):
+        result = []
+        for item in messages or []:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role", "")).casefold()
+            if role == "tool":
+                result.append({
+                    "type": "function_call_output",
+                    "call_id": str(item.get("tool_call_id", "")),
+                    "output": str(item.get("content", "") or ""),
+                })
+                continue
+            if role == "assistant" and isinstance(item.get("tool_calls"), list):
+                text = item.get("content")
+                if isinstance(text, str) and text:
+                    result.append({"role": "assistant", "content": text})
+                for call in item["tool_calls"]:
+                    if not isinstance(call, dict):
+                        continue
+                    function = call.get("function")
+                    if not isinstance(function, dict):
+                        continue
+                    arguments = function.get("arguments", {})
+                    if isinstance(arguments, dict):
+                        arguments = json.dumps(arguments, ensure_ascii=False)
+                    elif not isinstance(arguments, str):
+                        arguments = "{}"
+                    result.append({
+                        "type": "function_call",
+                        "call_id": str(call.get("id", "")),
+                        "name": str(function.get("name", "")),
+                        "arguments": arguments,
+                    })
+                continue
+            if role in {"user", "assistant"}:
+                result.append({"role": role, "content": str(item.get("content") or "")})
+        return result
+
+    @staticmethod
+    def _responses_tools(tools):
+        converted = []
+        for item in tools or []:
+            if not isinstance(item, dict):
+                continue
+            function = item.get("function", item)
+            if not isinstance(function, dict) or not function.get("name"):
+                continue
+            converted.append({
+                "type": "function",
+                "name": str(function["name"]),
+                "description": str(function.get("description", "")),
+                "parameters": function.get("parameters") or {
+                    "type": "object", "properties": {},
+                },
+            })
+        return converted
+
+    def generate_tool_turn(self, messages, tools, system_prompt=None, options=None):
+        if not self.is_configured():
+            raise RemoteBrainError(
+                "Remote provider is not fully configured. " + self.configuration_help()
+            )
+        options = options if isinstance(options, dict) else {}
+        payload = {
+            "model": self.model,
+            "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
+            "input": self._responses_input(messages),
+            "tools": self._responses_tools(tools),
+            "tool_choice": "auto",
+            "max_output_tokens": int(options.get("max_tokens", 4096)),
+            # Do not persist Responses objects by default; Nova owns its own
+            # conversation transcript and only needs the returned items.
+            "store": False,
+        }
+        effort = options.get("reasoning_effort") or options.get("effort")
+        if effort:
+            payload["reasoning"] = {"effort": str(effort)}
+        request = urllib.request.Request(
+            f"{self.base_url}/responses",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "Accept": "application/json",
+                "User-Agent": "NovaAgent/2.4",
+            },
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout, context=ssl.create_default_context()
+            ) as response:
+                data = json.loads(response.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:500]
+            except Exception:
+                detail = ""
+            finally:
+                exc.close()
+            detail = _scrub(detail, self.api_key)
+            self.last_error = f"HTTP {exc.code}: {detail}"
+            hint = _rate_limit_hint(detail) if exc.code == 429 else "Check provider status and request configuration."
+            raise RemoteBrainError(
+                f"OpenAI Responses request returned HTTP {exc.code}. {hint}",
+                transient=exc.code in (408, 409, 429, 500, 502, 503, 504),
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self.last_error = _scrub(str(exc), self.api_key)
+            raise RemoteBrainError(
+                f"OpenAI Responses request failed: {self.last_error}", transient=True
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise RemoteBrainError("OpenAI Responses API returned invalid JSON.") from exc
+
+        if not isinstance(data, dict):
+            raise RemoteBrainError("OpenAI Responses API returned an unexpected response.")
+        if isinstance(data.get("error"), (dict, str)):
+            error = data["error"]
+            detail = error.get("message", "unknown error") if isinstance(error, dict) else error
+            raise RemoteBrainError("OpenAI Responses error: " + _scrub(str(detail), self.api_key))
+
+        content_parts = []
+        calls = []
+        for item in data.get("output", []) if isinstance(data.get("output"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if kind == "function_call":
+                calls.append({
+                    "id": str(item.get("call_id") or item.get("id") or ""),
+                    "type": "function",
+                    "function": {
+                        "name": str(item.get("name", "")),
+                        "arguments": item.get("arguments", "{}"),
+                    },
+                })
+            elif kind == "message":
+                for block in item.get("content", []) or []:
+                    if isinstance(block, dict) and block.get("type") in {"output_text", "text"}:
+                        value = block.get("text")
+                        if isinstance(value, str):
+                            content_parts.append(value)
+        output_text = data.get("output_text")
+        content = output_text if isinstance(output_text, str) else "".join(content_parts)
+        return {
+            "content": content,
+            "thinking": "",
+            "reasoning_summary": "",
+            "tool_calls": calls,
+            "finish_reason": data.get("status"),
+            "provider_metadata": {
+                "response_id": data.get("id"),
+                "usage": data.get("usage", {}),
+            },
+        }
+
+    def generate_tool_turn_stream(
+        self, messages, tools, system_prompt=None, options=None,
+        on_token=None, on_thought_delta=None, cancel_event=None,
+    ):
+        # The Responses request is currently non-streaming. Keep the same
+        # normalized interface and publish the completed text when it arrives.
+        if cancel_event is not None and cancel_event.is_set():
+            from agent.cancellation import GenerationCancelled
+            raise GenerationCancelled("Generation stopped by user.")
+        result = self.generate_tool_turn(messages, tools, system_prompt, options)
+        if cancel_event is not None and cancel_event.is_set():
+            from agent.cancellation import GenerationCancelled
+            raise GenerationCancelled("Generation stopped by user.")
+        if callable(on_token) and result.get("content"):
+            on_token(result["content"])
+        return result
