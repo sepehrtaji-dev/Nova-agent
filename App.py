@@ -1667,7 +1667,7 @@ class ModelSettingsDialog(QDialog):
             "Qwen2.5-Coder 14B  ·  qwen2.5-coder:14b-q4-8k\n"
             "GPT-OSS 20B  ·  gpt-oss:20b\n"
             "Gemma 4  ·  gemma4\n"
-            "Qwen4 35B-A3B  ·  qwen4:35b-a3b (high-memory model)\n"
+            "Qwen3.5 35B-A3B  ·  qwen3.5:35b-a3b (high-memory model)\n"
             "Remote: Claude and other configured API models are supported."
         )
         recommended.setWordWrap(True)
