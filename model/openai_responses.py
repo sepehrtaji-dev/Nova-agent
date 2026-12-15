@@ -116,13 +116,20 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
     @staticmethod
     def _normalize_tool_response(data):
         content_parts = []
+        summary_parts = []
         calls = []
         output = data.get("output", []) if isinstance(data, dict) else []
         for item in output if isinstance(output, list) else []:
             if not isinstance(item, dict):
                 continue
             kind = item.get("type")
-            if kind == "function_call":
+            if kind == "reasoning":
+                for part in item.get("summary", []) or []:
+                    if isinstance(part, dict) and part.get("type") == "summary_text":
+                        value = part.get("text")
+                        if isinstance(value, str) and value.strip():
+                            summary_parts.append(value)
+            elif kind == "function_call":
                 calls.append({
                     "id": str(item.get("call_id") or item.get("id") or ""),
                     "type": "function",
@@ -139,10 +146,13 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
                             content_parts.append(value)
         output_text = data.get("output_text")
         content = output_text if isinstance(output_text, str) else "".join(content_parts)
+        summary_text = "\\n".join(summary_parts).strip()
         return {
             "content": content,
-            "thinking": "",
-            "reasoning_summary": "",
+            # Only the provider's explicit summary channel is user-visible;
+            # raw reasoning content is never parsed or forwarded to the panel.
+            "thinking": summary_text,
+            "reasoning_summary": summary_text,
             "tool_calls": calls,
             "finish_reason": data.get("status"),
             "provider_metadata": {
@@ -154,7 +164,7 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
             "provider_content": output if isinstance(output, list) else [],
         }
 
-    def _stream_response(self, payload, on_token=None, cancel_event=None):
+    def _stream_response(self, payload, on_token=None, on_thought_delta=None, cancel_event=None):
         """Read typed Responses SSE events and return the final response object."""
         payload = dict(payload)
         payload["stream"] = True
@@ -195,6 +205,10 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
                             text_parts.append(delta)
                             if callable(on_token):
                                 on_token(delta)
+                    elif kind == "response.reasoning_summary_text.delta":
+                        summary_delta = event.get("delta")
+                        if isinstance(summary_delta, str) and summary_delta and callable(on_thought_delta):
+                            on_thought_delta(summary_delta)
                     elif kind == "response.completed":
                         value = event.get("response")
                         if isinstance(value, dict):
@@ -253,6 +267,8 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         effort = options.get("reasoning_effort") or options.get("effort")
         if effort:
             payload["reasoning"] = {"effort": str(effort)}
+        if options.get("show_reasoning"):
+            payload.setdefault("reasoning", {})["summary"] = "auto"
         request = urllib.request.Request(
             f"{self.base_url}/responses",
             data=json.dumps(payload).encode("utf-8"),
@@ -317,6 +333,8 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         effort = options.get("reasoning_effort") or options.get("effort")
         if effort:
             payload["reasoning"] = {"effort": str(effort)}
+        if options.get("show_reasoning"):
+            payload.setdefault("reasoning", {})["summary"] = "auto"
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
         request = urllib.request.Request(
@@ -399,7 +417,12 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
             payload["reasoning"] = {"effort": str(effort)}
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
-        response = self._stream_response(payload, on_token=on_token, cancel_event=cancel_event)
+        response = self._stream_response(
+            payload,
+            on_token=on_token,
+            on_thought_delta=on_thought_delta if options.get("show_reasoning") else None,
+            cancel_event=cancel_event,
+        )
         return str(response.get("output_text") or "").strip()
 
     def generate_tool_turn_stream(
@@ -424,5 +447,10 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         effort = options.get("reasoning_effort") or options.get("effort")
         if effort:
             payload["reasoning"] = {"effort": str(effort)}
-        response = self._stream_response(payload, on_token=on_token, cancel_event=cancel_event)
+        response = self._stream_response(
+            payload,
+            on_token=on_token,
+            on_thought_delta=on_thought_delta if options.get("show_reasoning") else None,
+            cancel_event=cancel_event,
+        )
         return self._normalize_tool_response(response)
