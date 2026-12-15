@@ -24,6 +24,7 @@ DEFAULT_SETTINGS = {
     "api_base_url": "https://api.openai.com/v1",
     "api_model": "",
     "api_key": "",
+    "api_protocol": "auto",
     "effort": "medium",
     "assistant_font_size": "19",
     "context_window_tokens": "16384",
@@ -311,17 +312,28 @@ def apply_to_environment(settings: dict) -> dict:
             "NOVA_API_MODEL": str((profile or {}).get("model") or settings.get("api_model", "")).strip(),
             "NOVA_API_BASE_URL": str((profile or {}).get("base_url") or settings.get("api_base_url", "")).strip(),
             "NOVA_API_KEY": str((profile or {}).get("api_key") or settings.get("api_key", "")).strip(),
+            "NOVA_API_PROTOCOL": str(
+                (profile or {}).get("protocol") or settings.get("api_protocol", "auto")
+            ).strip().lower(),
         }
+        if values["NOVA_API_PROTOCOL"] not in {"auto", "responses", "chat_completions"}:
+            values["NOVA_API_PROTOCOL"] = "auto"
         applied.update({key: value for key, value in values.items() if value})
     local_model = str(settings.get("local_model", "")).strip()
     if provider == "local" and local_model:
         applied["NOVA_MODEL"] = local_model
-    for name in ("NOVA_API_KEY", "NOVA_API_MODEL", "NOVA_API_BASE_URL", "NOVA_API_PROVIDER"):
+    for name in (
+        "NOVA_API_KEY", "NOVA_API_MODEL", "NOVA_API_BASE_URL",
+        "NOVA_API_PROVIDER", "NOVA_API_PROTOCOL",
+    ):
         os.environ.pop(name, None)
     for name, value in applied.items():
         os.environ[name] = value
     if provider == "local":
-        for name in ("NOVA_API_KEY", "NOVA_API_MODEL", "NOVA_API_BASE_URL", "NOVA_API_PROVIDER"):
+        for name in (
+            "NOVA_API_KEY", "NOVA_API_MODEL", "NOVA_API_BASE_URL",
+            "NOVA_API_PROVIDER", "NOVA_API_PROTOCOL",
+        ):
             os.environ.pop(name, None)
     os.environ["NOVA_MODEL_INSTRUCTIONS"] = str(settings.get("model_instructions", "") or "")
     profile_lines = []
