@@ -29,8 +29,19 @@ _FILE_NAME = re.compile(
 )
 _NEGATED = re.compile(r"\b(?:don'?t|do not|without|never|no need to|not)\b[^.!?\n]{0,30}\b(?:write|create|save|make|generate)\b")
 _WEB = re.compile(
-    r"\b(?:search|google|look\s?up|research|browse|find out|look for)\b[^.!?\n]{0,40}\b(?:web|internet|online|net|google)\b"
+    r"\b(?:search(?:\s+the)?\s+(?:web|internet|online|net)|"
+    r"browse(?:\s+the)?\s+(?:web|internet|online)|google|look\s?up|research|"
+    r"find\s+(?:me\s+)?(?:sources?|articles?|websites?))\b|"
+    r"\bsearch\s+(?:for|about)\b",
+    re.IGNORECASE,
 )
+_LOCAL_SEARCH_SCOPE = re.compile(
+    r"\b(?:this|the|my|our)\s+(?:repo(?:sitory)?|codebase|project|folder|directory|file)\b|"
+    r"\b(?:in|inside|within)\s+(?:this|the|my|our)\s+"
+    r"(?:repo(?:sitory)?|codebase|project|folder|directory)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_WEB_SCOPE = re.compile(r"\b(?:web|internet|online|net)\b", re.IGNORECASE)
 
 
 class Goal:
@@ -49,7 +60,11 @@ def infer_goals(message, allowed_tools):
     text = " ".join(str(message or "").casefold().split())
     allowed = set(allowed_tools or ())
     goals = []
-    if "web_search" in allowed and _WEB.search(text):
+    if (
+        "web_search" in allowed
+        and _WEB.search(text)
+        and (_EXPLICIT_WEB_SCOPE.search(text) or not _LOCAL_SEARCH_SCOPE.search(text))
+    ):
         goals.append(Goal(
             "research", "searched the web as asked", {"web_search"},
             "Call web_search with a short keyword query.",
