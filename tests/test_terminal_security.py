@@ -348,7 +348,7 @@ class TerminalSecurityTests(unittest.TestCase):
             patch("tools.terminal.time.monotonic", side_effect=[0.0, 21.0]),
             patch("tools.terminal.subprocess.run"),
         )
-        with base_patches[0], base_patches[1]:
+        with base_patches[0], base_patches[1], base_patches[2]:
             if os.name == "nt":
                 result = self.tool.run({"command": "python --version", "location": "projects"})
                 self.assertTrue(process.killed)
