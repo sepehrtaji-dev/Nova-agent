@@ -1675,8 +1675,16 @@ class NovaCore:
             }
         if not allowed:
             # An empty registry or disabled capabilities is not a reason to
-            # stop talking. Route through the conversational path, which can
-            # still answer and can explain the tool situation when needed.
+            # stop talking. Keep the task explicitly incomplete rather than
+            # leaving a stale "running" state after the conversational fallback.
+            if isinstance(state, dict):
+                state["last_run_state"] = {
+                    "goal": str(message or "")[:1000],
+                    "status": "needs_attention",
+                    "completed": False,
+                    "reason": "No enabled tools can perform this request.",
+                }
+                self._status("TASK_RUN_STATE:" + json.dumps(state["last_run_state"], ensure_ascii=False))
             return self._ask_without_tools(message)
 
         self_knowledge = getattr(self, "self_knowledge", None)
@@ -1921,13 +1929,6 @@ class NovaCore:
                 return closure
         else:
             self.short_memory.add("user", message)
-            state = getattr(self, "execution_state", None)
-            if isinstance(state, dict):
-                state["last_run_state"] = {
-                    "goal": str(message or "")[:1000],
-                    "status": "running",
-                    "completed": False,
-                }
 
         if not self._publish_context_usage():
             response = "This chat has reached its context limit. Start a new chat to continue."
@@ -1954,6 +1955,9 @@ class NovaCore:
             should_use_tools,
         )
         if requires_clarification_before_action(message):
+            state = getattr(self, "execution_state", None)
+            if isinstance(state, dict):
+                state["last_run_state"] = None
             self._status("Clarifying the user's goal...")
             return self._ask_conversationally(
                 message,
@@ -1969,6 +1973,11 @@ class NovaCore:
         # concrete operation, a lookup of fresh information, or inspection of
         # a specific project resource.
         if not should_use_tools(message):
+            state = getattr(self, "execution_state", None)
+            if isinstance(state, dict):
+                # Ordinary conversation is not an unfinished agent task.
+                # Clear stale task state so a later "thanks" cannot reopen it.
+                state["last_run_state"] = None
             self._status("Conversation mode — no tools needed")
             return self._ask_conversationally(
                 message,
