@@ -27,6 +27,38 @@ _POSIX_ONLY = {
 }
 
 
+def _terminate_process_tree(process, windows=None):
+    """Terminate the whole command tree, not only its direct parent process."""
+    is_windows = os.name == "nt" if windows is None else bool(windows)
+    if is_windows:
+        try:
+            # process.kill() only terminates the direct child on Windows.
+            # taskkill /T also terminates descendants that inherited our pipes.
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+                check=False,
+            )
+        except Exception:
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+        return
+
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except OSError:
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
 def _has_recursive_flag(token):
     """True when a token is a recursive flag for rm ("-r", "-rf", "--recursive")."""
     folded = token.casefold()
@@ -460,13 +492,7 @@ class TerminalTool:
                         continue
             except (subprocess.TimeoutExpired, GenerationCancelled):
                 cancelled = cancel_event is not None and cancel_event.is_set()
-                try:
-                    if os.name != "nt":
-                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-                    else:
-                        process.kill()
-                except OSError:
-                    pass
+                _terminate_process_tree(process)
                 try:
                     process.communicate(timeout=2)
                 except Exception:
