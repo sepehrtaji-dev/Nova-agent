@@ -331,11 +331,21 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         "اجرا کن", "ران کن", "تست کن", "کامپایل کن", "نصب کن",
         "ترمینال", "دستور",
     ))
+    explicit_desktop_target = bool(re.search(
+        r"\b(?:open|launch|focus|start|switch\s+to)\s+"
+        r"(?:(?:the|a|an|my)\s+)?[a-z0-9][\w.+#-]*(?:\s+[a-z0-9][\w.+#-]*){0,2}\b",
+        text,
+    ))
+    non_app_target = bool(re.search(
+        r"\b(?:file|folder|project|repo|repository|document|terminal|command|"
+        r"script|code|website|webpage|url|link|chat|conversation|settings)\b",
+        text,
+    ))
     desktop_request = bool(re.search(
         r"\b(?:desktop|open|launch|focus)\b[^.!?\n]{0,40}"
         r"\b(?:app|application|window|program)\b",
         text,
-    )) or (
+    )) or (explicit_desktop_target and not non_app_target) or (
         "دسکتاپ" in text
         and any(phrase in text for phrase in (
             "باز کن", "اجرا کن", "کنترل کن", "کلیک کن", "روی دسکتاپ",
@@ -369,7 +379,9 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         add_if_allowed("web_search")
         add_if_allowed("web_fetch")
 
-    if (project_request and not github_request) or (not web_request and not github_request and not git_request):
+    if (project_request and not github_request) or (
+        not web_request and not github_request and not git_request and not desktop_request
+    ):
         for name in ("read_file", "find_files", "list_files"):
             add_if_allowed(name)
         if explicit_write:
