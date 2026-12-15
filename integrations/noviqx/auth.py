@@ -34,35 +34,65 @@ class GitHubAppAuth:
 
     def __init__(self, app_id=None, installation_id=None, private_key_path=None,
                  *, api_root=None, opener=None, clock=time.time):
-        # Resolution order (highest priority first):
-        #   1. explicit constructor args
-        #   2. environment variables (CI, server, power users)
-        #   3. the on-disk NoviqX settings file (written by the desktop wizard)
-        # The settings file holds only public identity references + a local .pem
-        # path. The .pem content is NEVER copied or persisted by this module.
-        from integrations.noviqx.settings import load_settings as _load_noviqx_settings
-        stored = _load_noviqx_settings()
-
-        def _resolve(explicit, env_name, settings_key):
-            if explicit:
-                return str(explicit).strip()
-            env_value = os.getenv(env_name, "").strip()
-            if env_value:
-                return env_value
-            return str(stored.get(settings_key, "") or "").strip()
-
-        self.app_id = _resolve(app_id, "NOVIQX_APP_ID", "app_id")
-        self.installation_id = _resolve(installation_id, "NOVIQX_INSTALLATION_ID", "installation_id")
-        configured_path = _resolve(private_key_path, "NOVIQX_PRIVATE_KEY_PATH", "private_key_path")
-        self.private_key_path = Path(configured_path).expanduser() if configured_path else None
+        # Keep explicit overrides, but resolve environment and wizard settings
+        # dynamically. Nova constructs its ToolRegistry before the first-run
+        # setup wizard is shown, so a one-time settings read leaves the live
+        # NoviqX client permanently unconfigured until the app is restarted.
+        self._explicit_app_id = str(app_id or "").strip()
+        self._explicit_installation_id = str(installation_id or "").strip()
+        self._explicit_private_key_path = str(private_key_path or "").strip()
         self.api_root = (api_root or os.getenv("NOVIQX_API_URL") or self.API_ROOT).rstrip("/")
         self._opener = opener or urllib.request.urlopen
         self._clock = clock
         self._lock = threading.Lock()
         self._token = None
         self._token_expires_at = 0.0
+        self._config_fingerprint = None
+        self._refresh_config()
+
+    def _refresh_config(self):
+        """Reload wizard/environment configuration and invalidate stale tokens."""
+        try:
+            from integrations.noviqx.settings import load_settings
+            stored = load_settings()
+        except Exception:
+            stored = {}
+
+        def resolve(explicit, env_name, settings_key):
+            if explicit:
+                return explicit
+            env_value = os.getenv(env_name, "").strip()
+            if env_value:
+                return env_value
+            return str(stored.get(settings_key, "") or "").strip()
+
+        app_id = resolve(self._explicit_app_id, "NOVIQX_APP_ID", "app_id")
+        installation_id = resolve(
+            self._explicit_installation_id,
+            "NOVIQX_INSTALLATION_ID",
+            "installation_id",
+        )
+        configured_path = resolve(
+            self._explicit_private_key_path,
+            "NOVIQX_PRIVATE_KEY_PATH",
+            "private_key_path",
+        )
+        private_key_path = Path(configured_path).expanduser() if configured_path else None
+        fingerprint = (
+            app_id,
+            installation_id,
+            str(private_key_path) if private_key_path else "",
+        )
+        if self._config_fingerprint is not None and fingerprint != self._config_fingerprint:
+            self._token = None
+            self._token_expires_at = 0.0
+        self.app_id = app_id
+        self.installation_id = installation_id
+        self.private_key_path = private_key_path
+        self._config_fingerprint = fingerprint
 
     def _validate_config(self):
+        self._refresh_config()
         if not self.app_id.isdigit():
             raise NoviqXConfigurationError("NOVIQX_APP_ID must be a numeric GitHub App ID.")
         if not self.installation_id.isdigit():
@@ -97,6 +127,7 @@ class GitHubAppAuth:
     def get_installation_token(self, *, force_refresh=False):
         """Return a cached installation token, refreshing it before expiration."""
         with self._lock:
+            self._refresh_config()
             now = self._clock()
             if (not force_refresh and self._token
                     and now < self._token_expires_at - self.TOKEN_SKEW_SECONDS):

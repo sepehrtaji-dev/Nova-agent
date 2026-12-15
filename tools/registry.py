@@ -1,5 +1,7 @@
 import inspect
 
+from agent.cancellation import GenerationCancelled
+
 
 class ToolRegistry:
 
@@ -129,7 +131,8 @@ class ToolRegistry:
     def execute(
         self,
         name,
-        input_data=None
+        input_data=None,
+        cancel_event=None,
     ):
 
         if not self.exists(name):
@@ -146,10 +149,16 @@ class ToolRegistry:
             if input_data is None:
                 return function()
 
-            return function(
-                input_data
-            )
+            try:
+                parameters = inspect.signature(function).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            if "cancel_event" in parameters:
+                return function(input_data, cancel_event=cancel_event)
+            return function(input_data)
 
+        except GenerationCancelled:
+            raise
         except Exception as e:
 
             return (

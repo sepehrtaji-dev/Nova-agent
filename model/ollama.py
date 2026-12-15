@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from agent.cancellation import GenerationCancelled
 
 
 # Loopback hosts must never be sent through a system proxy: the ollama
@@ -56,6 +57,23 @@ RETRYABLE_STATUS_CODES = (500, 502, 503, 504)
 DEFAULT_RETRY_ATTEMPTS = 6
 RETRY_BASE_DELAY_SECONDS = 1.0
 
+# Ollama may recreate its runner when num_ctx changes between requests.
+# Use one canonical context size for ordinary chat and native tool turns.
+DEFAULT_TOOL_NUM_CTX = 16384
+MIN_TOOL_NUM_CTX = 4096
+
+
+def tool_turn_context_tokens():
+    """Return the shared context window used by every Ollama request."""
+    for name in ("NOVA_NUM_CTX", "NOVA_TOOL_NUM_CTX"):
+        raw = os.getenv(name)
+        if raw:
+            try:
+                return max(MIN_TOOL_NUM_CTX, int(raw))
+            except (TypeError, ValueError):
+                continue
+    return DEFAULT_TOOL_NUM_CTX
+
 
 def _status_code_of(exc):
     """Best-effort HTTP status code from an Ollama client exception."""
@@ -72,6 +90,23 @@ def _status_code_of(exc):
 def is_transient_server_error(exc):
     """True for Ollama 5xx replies that are worth retrying (loading/busy)."""
     return _status_code_of(exc) in RETRYABLE_STATUS_CODES
+
+
+def is_think_rejection(exc):
+    """True when Ollama rejected the think= option for a non-reasoning model.
+
+    We force think=True when the user turns Think on (so models that can reason
+    but don't advertise it still produce thinking). A genuinely non-reasoning
+    model answers this with an error mentioning think/thinking and "support";
+    generate_stream then retries once WITHOUT think= so the answer still streams.
+    """
+    text = str(exc).lower()
+    if "think" not in text and "thinking" not in text:
+        return False
+    return any(marker in text for marker in (
+        "not supported", "unsupported", "does not support",
+        "not a thinking", "is not a thinking",
+    ))
 
 
 def _retry_attempts():
@@ -120,13 +155,34 @@ SYSTEM_PROMPT = (
 
 class OllamaBrain:
 
+    @property
+    def model(self):
+        return self._model
+
+    @model.setter
+    def model(self, value):
+        selected = str(value or "").strip()
+        previous = getattr(self, "_model", None)
+        self._model = selected
+        if previous is not None and previous.casefold() != selected.casefold():
+            self._thinking_supported_cache = None
+            self._thinking_info_model = None
+            self._thinking_info_cache = None
+            self._capabilities_override = None
+
+    @property
+    def context_window_tokens(self):
+        """Tokens available to a native tool turn (used to budget the prompt)."""
+        return tool_turn_context_tokens()
+
     def __init__(self, model=None):
-        self.model = str(model or os.getenv("NOVA_MODEL", "")).strip()
-        if not self.model:
-            self.model = self._discover_model()
+        self._model = str(model or os.getenv("NOVA_MODEL", "")).strip()
+        if not self._model:
+            self._model = self._discover_model()
         self._thinking_supported_cache = None
         self._thinking_info_model = None
         self._thinking_info_cache = None
+        self._capabilities_override = None
 
     @staticmethod
     def _discover_model():
@@ -155,6 +211,42 @@ class OllamaBrain:
             return value.get(name, default)
         return getattr(value, name, default)
 
+    def _message_thinking(self, message):
+        """Read Ollama's native thinking field for provider-side context only."""
+        return self._field(message, "thinking", "") or ""
+
+    def _message_thinking_summary(self, message):
+        """Read only an explicitly labelled summary, never the raw thinking field."""
+        return self._field(message, "thinking_summary", "") or ""
+
+    @staticmethod
+    def _show_model_info_raw(model):
+        """Read raw /api/show JSON when the SDK response schema omits fields."""
+        import urllib.request
+        from urllib.parse import urlsplit
+
+        host = str(os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434").strip()
+        if not host:
+            host = "http://127.0.0.1:11434"
+        if "://" not in host:
+            host = "http://" + host
+        parsed = urlsplit(host)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("OLLAMA_HOST must be an HTTP(S) URL")
+        endpoint = host.rstrip("/") + "/api/show"
+        payload = json.dumps({"model": str(model)}).encode("utf-8")
+        request = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5.0) as response:
+            result = json.loads(response.read().decode("utf-8", "replace"))
+        if not isinstance(result, dict):
+            raise ValueError("Ollama /api/show returned a non-object response")
+        return result
+
     def _thinking_info(self):
         """Fetch and cache /api/show thinking metadata for the active model."""
         if not self.model:
@@ -163,73 +255,78 @@ class OllamaBrain:
             return {}
         if self._thinking_info_model != self.model:
             try:
-                self._thinking_info_cache = ollama.show(self.model)
-            except Exception:
-                self._thinking_info_cache = {}
+                info = ollama.show(self.model)
+                # Dict responses preserve arbitrary fields. SDK model objects
+                # may not expose newer server fields, so use raw JSON in that case.
+                if isinstance(info, dict) or self._field(info, "thinking", None) is not None:
+                    self._thinking_info_cache = info
+                else:
+                    self._thinking_info_cache = self._show_model_info_raw(self.model)
+            except Exception as sdk_error:
+                try:
+                    self._thinking_info_cache = self._show_model_info_raw(self.model)
+                except Exception as raw_error:
+                    self._thinking_info_cache = {
+                        "probe_error": (
+                            f"{type(raw_error).__name__}: {raw_error}; "
+                            f"SDK fallback: {type(sdk_error).__name__}: {sdk_error}"
+                        )
+                    }
             self._thinking_info_model = self.model
             self._thinking_supported_cache = None
         return self._thinking_info_cache or {}
 
+    def set_model_capabilities(self, capabilities):
+        """Install metadata measured by the desktop's background /api/show probe."""
+        from model.capabilities import ollama_model_capabilities
+        if not isinstance(capabilities, dict):
+            capabilities = {}
+        if not capabilities or capabilities.get("probe_error"):
+            # Failed/empty probes are unknown, not authoritative metadata.
+            # Drop the override and invalidate a cached failure so the next
+            # capability read can retry /api/show.
+            self._capabilities_override = None
+            self._thinking_info_model = None
+            self._thinking_info_cache = None
+            self._thinking_supported_cache = None
+            return
+        self._capabilities_override = dict(capabilities)
+        self._thinking_supported_cache = bool(capabilities.get("supports_thinking"))
+
+    def get_model_capabilities(self):
+        """Return measured model capabilities; query /api/show only as fallback."""
+        from model.capabilities import ollama_model_capabilities
+        if isinstance(self._capabilities_override, dict):
+            return dict(self._capabilities_override)
+        return ollama_model_capabilities(self._thinking_info())
+
     def supports_thinking(self):
         """Return true only when Ollama advertises a native thinking channel."""
-        if not self.model:
-            self.model = self._discover_model()
-        if not self.model:
-            self._thinking_supported_cache = False
-            return False
-        if (
-            self._thinking_info_model == self.model
-            and self._thinking_supported_cache is not None
-        ):
-            return self._thinking_supported_cache
-        info = self._thinking_info()
-        metadata = self._field(info, "thinking")
-        values = self._field(metadata, "values", None)
-        if isinstance(values, (list, tuple)):
-            self._thinking_supported_cache = any(
-                value is True or (isinstance(value, str) and bool(value.strip()))
-                for value in values
-            )
-        else:
-            capabilities = self._field(info, "capabilities", []) or []
-            self._thinking_supported_cache = any(
-                str(value).casefold() == "thinking" for value in capabilities
-            )
-        return self._thinking_supported_cache
+        return bool(self.get_model_capabilities().get("supports_thinking"))
 
     def think_value_for_effort(self, effort="medium"):
-        """Resolve Nova effort to a think value actually supported by this model."""
-        value = str(effort or "medium").strip().lower()
+        """Resolve to a named Ollama think value only when /api/show advertises it."""
+        value = str(effort or "medium").strip().casefold()
         if value == "off":
             return False
-        if not self.model:
-            self.model = self._discover_model()
-        try:
-            info = self._thinking_info()
-            metadata = self._field(info, "thinking")
-            values = self._field(metadata, "values", None)
-            if isinstance(values, (list, tuple)):
-                if True in values:
-                    return True
-                named = [item for item in values if isinstance(item, str) and item.strip()]
-                if named:
-                    requested = {
-                        "low": "low", "medium": "medium", "high": "high",
-                        "max": "max", "novacode": "high",
-                    }.get(value, "medium")
-                    if requested in named:
-                        return requested
-                    default = self._field(metadata, "default")
-                    if default in named:
-                        return default
-                    return named[-1]
-                return None
-            capabilities = self._field(info, "capabilities", []) or []
-            if any(str(item).casefold() == "thinking" for item in capabilities):
-                return True
-        except Exception:
-            pass
-        return None
+        capabilities = self.get_model_capabilities()
+        if not capabilities.get("supports_thinking"):
+            return False
+        levels = tuple(capabilities.get("effort_levels") or ())
+        if levels:
+            if value not in levels:
+                value = "medium" if "medium" in levels else levels[0]
+            return value
+        return True
+
+    def _thinking_system_prompt(self, system_prompt, think):
+        """Apply Gemma 4's documented system-turn thinking control token."""
+        prompt = str(system_prompt or SYSTEM_PROMPT)
+        model_name = str(self.model or "").casefold().split(":", 1)[0]
+        if think is not False and model_name in {"gemma4", "gemma-4"}:
+            if not prompt.lstrip().startswith("<|think|>"):
+                return "<|think|>\n" + prompt
+        return prompt
 
     def generate_tool_turn(self, messages, tools, system_prompt=None, options=None, think=None):
         """Run one native tool-calling turn through Ollama's chat API."""
@@ -237,9 +334,11 @@ class OllamaBrain:
             self.model = self._discover_model()
         if not self.model:
             raise RuntimeError("No local Ollama model is available.")
-        base_options = {"temperature": 0.1}
+        base_options = {"temperature": 0.1, "num_ctx": tool_turn_context_tokens()}
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
         wire_messages = []
         for item in list(messages or []):
             if not isinstance(item, dict):
@@ -287,19 +386,34 @@ class OllamaBrain:
         }
         if think is None and self.supports_thinking():
             think = True
+        kwargs["messages"][0]["content"] = self._thinking_system_prompt(kwargs["messages"][0]["content"], think)
         if think is not None:
             kwargs["think"] = think
         response = chat_with_retries(kwargs)
         if isinstance(response, dict):
             message = response.get("message") or {}
             content = message.get("content", "") if isinstance(message, dict) else ""
-            thinking = message.get("thinking", "") if isinstance(message, dict) else ""
+            thinking = self._message_thinking(message) if isinstance(message, dict) else ""
+            summary = self._message_thinking_summary(message) if isinstance(message, dict) else ""
             calls = message.get("tool_calls", []) if isinstance(message, dict) else []
+            finish_reason = response.get("done_reason")
+            provider_metadata = {
+                key: response[key] for key in (
+                    "eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration"
+                ) if response.get(key) is not None
+            }
         else:
             message = getattr(response, "message", None)
             content = self._field(message, "content", "")
-            thinking = self._field(message, "thinking", "")
+            thinking = self._message_thinking(message)
+            summary = self._message_thinking_summary(message)
             calls = self._field(message, "tool_calls", [])
+            finish_reason = self._field(response, "done_reason", None)
+            provider_metadata = {
+                key: self._field(response, key)
+                for key in ("eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration")
+                if self._field(response, key, None) is not None
+            }
         if content is None:
             content = ""
         elif not isinstance(content, str):
@@ -311,22 +425,26 @@ class OllamaBrain:
         return {
             "content": content,
             "thinking": thinking,
+            "reasoning_summary": summary,
             "tool_calls": list(calls or []),
-            "finish_reason": None,
+            "finish_reason": finish_reason,
+            "provider_metadata": provider_metadata,
         }
 
     def generate_tool_turn_stream(
         self, messages, tools, system_prompt=None, options=None, think=None,
-        on_token=None, on_thought_delta=None,
+        on_token=None, on_thought_delta=None, cancel_event=None,
     ):
         """Stream native tool-call turns while preserving the normal response shape."""
         if not self.model:
             self.model = self._discover_model()
         if not self.model:
             raise RuntimeError("No local Ollama model is available.")
-        base_options = {"temperature": 0.1}
+        base_options = {"temperature": 0.1, "num_ctx": tool_turn_context_tokens()}
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
 
         wire_messages = []
         for item in list(messages or []):
@@ -369,33 +487,64 @@ class OllamaBrain:
         }
         if think is None:
             think = True if self.supports_thinking() else None
+        kwargs["messages"][0]["content"] = self._thinking_system_prompt(kwargs["messages"][0]["content"], think)
         if think is not None:
             kwargs["think"] = think
 
         content_parts = []
         thinking_parts = []
+        summary_parts = []
         calls = []
+        finish_reason = None
+        provider_metadata = {}
+        think_disabled = False
         total_attempts = _retry_attempts()
         for attempt in range(total_attempts):
             emitted = False
             try:
                 for part in ollama.chat(**kwargs):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise GenerationCancelled("Generation stopped by user.")
                     if isinstance(part, dict):
                         message = part.get("message") or {}
                         token = message.get("content", "") if isinstance(message, dict) else ""
-                        thought = message.get("thinking", "") if isinstance(message, dict) else ""
+                        thought = self._message_thinking(message) if isinstance(message, dict) else ""
+                        summary = self._message_thinking_summary(message) if isinstance(message, dict) else ""
                         chunk_calls = message.get("tool_calls", []) if isinstance(message, dict) else []
+                        if part.get("done"):
+                            finish_reason = part.get("done_reason")
+                            provider_metadata = {
+                                key: part[key] for key in (
+                                    "eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration"
+                                ) if part.get(key) is not None
+                            }
                     else:
                         message = getattr(part, "message", None)
                         token = self._field(message, "content", "") or ""
-                        thought = self._field(message, "thinking", "") or ""
+                        thought = self._message_thinking(message)
+                        summary = self._message_thinking_summary(message)
                         chunk_calls = self._field(message, "tool_calls", []) or []
+                        if self._field(part, "done", False):
+                            finish_reason = self._field(part, "done_reason", None)
+                            provider_metadata = {
+                                key: self._field(part, key)
+                                for key in ("eval_count", "prompt_eval_count", "total_duration", "load_duration", "eval_duration")
+                                if self._field(part, key, None) is not None
+                            }
                     if thought:
                         thought = thought if isinstance(thought, str) else str(thought)
                         thinking_parts.append(thought)
+                        # Native thinking is private model-internal content and
+                        # is not evidence that the assistant produced a usable turn.
+                        # Never turn it into a fake reasoning-summary paragraph.
+                        # A user-facing panel is populated only by an explicit
+                        # provider summary (handled below).
+                    if summary:
+                        summary = summary if isinstance(summary, str) else str(summary)
+                        summary_parts.append(summary)
                         emitted = True
                         if callable(on_thought_delta):
-                            on_thought_delta(thought)
+                            on_thought_delta(summary)
                     if token:
                         token = token if isinstance(token, str) else str(token)
                         content_parts.append(token)
@@ -406,8 +555,20 @@ class OllamaBrain:
                         # Ollama streams one complete tool call per chunk; accumulate
                         # instead of overwriting, or every call but the last is lost.
                         calls.extend(list(chunk_calls))
+                        emitted = True
                 break
             except Exception as exc:
+                # Think is a user request, not a hard failure: a model that
+                # does not support it is retried once without think=.
+                if (
+                    not emitted
+                    and not think_disabled
+                    and "think" in kwargs
+                    and is_think_rejection(exc)
+                ):
+                    think_disabled = True
+                    kwargs.pop("think", None)
+                    continue
                 # Retrying after tokens already reached the UI would duplicate
                 # output; only pre-first-chunk failures (the server rejected
                 # the request before producing anything) are safe to replay.
@@ -423,11 +584,16 @@ class OllamaBrain:
                     f"retrying in {wait:g}s (attempt {attempt + 2}/{total_attempts})..."
                 )
                 time.sleep(wait)
+        # Only an explicitly provider-labelled summary may reach the panel.
+        reasoning_summary = "".join(summary_parts)
         return {
             "content": "".join(content_parts),
+            # Keep the native field for Ollama's next tool round; never stream it to the UI.
             "thinking": "".join(thinking_parts),
+            "reasoning_summary": reasoning_summary,
             "tool_calls": calls,
-            "finish_reason": None,
+            "finish_reason": finish_reason,
+            "provider_metadata": provider_metadata,
         }
 
     def generate(self, prompt, system_prompt=None, json_mode=False, options=None, think=None):
@@ -447,7 +613,7 @@ class OllamaBrain:
 
         base_options = {
             "temperature": 0.1,
-            "num_ctx": _env_int("NOVA_NUM_CTX", 8192, 2048),
+            "num_ctx": tool_turn_context_tokens(),
             "num_predict": _env_int("NOVA_NUM_PREDICT", 4096, 128),
             "repeat_penalty": 1.3,
             "repeat_last_n": 128,
@@ -455,6 +621,8 @@ class OllamaBrain:
 
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
 
         kwargs = {
             "model": self.model,
@@ -570,7 +738,7 @@ class OllamaBrain:
 
     def generate_stream(
         self, prompt, on_token, system_prompt=None, json_mode=False, options=None,
-        think=None, on_thought_delta=None,
+        think=None, on_thought_delta=None, cancel_event=None,
     ):
         """Stream generated text chunks to on_token and return the full text."""
         system = system_prompt or SYSTEM_PROMPT
@@ -578,6 +746,9 @@ class OllamaBrain:
             self.model = self._discover_model()
         if not self.model:
             raise RuntimeError("No local Ollama model is available.")
+        if think is None and self.supports_thinking():
+            think = True
+        system = self._thinking_system_prompt(system, think)
 
         def env_int(name, default, minimum):
             try:
@@ -587,13 +758,15 @@ class OllamaBrain:
 
         base_options = {
             "temperature": 0.1,
-            "num_ctx": env_int("NOVA_NUM_CTX", 8192, 2048),
+            "num_ctx": tool_turn_context_tokens(),
             "num_predict": env_int("NOVA_NUM_PREDICT", 4096, 128),
             "repeat_penalty": 1.3,
             "repeat_last_n": 128,
         }
         if isinstance(options, dict):
             base_options.update(options)
+        # A caller cannot silently change the runner context for one turn.
+        base_options["num_ctx"] = tool_turn_context_tokens()
 
         kwargs = {
             "model": self.model,
@@ -610,18 +783,21 @@ class OllamaBrain:
             kwargs["format"] = "json"
 
         chunks = []
+        thinking_parts = []
+        summary_parts = []
+        think_disabled = False
         total_attempts = _retry_attempts()
         for attempt in range(total_attempts):
             emitted = False
             try:
                 for part in ollama.chat(**kwargs):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise GenerationCancelled("Generation stopped by user.")
                     if isinstance(part, dict):
                         message = part.get("message") or {}
                         token = message.get("content", "") if isinstance(message, dict) else ""
-                        thought = (
-                            message.get("thinking", message.get("think", ""))
-                            if isinstance(message, dict) else ""
-                        )
+                        thought = self._message_thinking(message) if isinstance(message, dict) else ""
+                        summary = self._message_thinking_summary(message) if isinstance(message, dict) else ""
                     else:
                         message = getattr(part, "message", None)
                         token = (
@@ -629,14 +805,21 @@ class OllamaBrain:
                             if isinstance(message, dict)
                             else getattr(message, "content", "")
                         )
-                        thought = (
-                            message.get("thinking", getattr(message, "think", ""))
-                            if isinstance(message, dict)
-                            else getattr(message, "thinking", getattr(message, "think", ""))
-                        )
-                    if thought and callable(on_thought_delta):
+                        thought = self._message_thinking(message)
+                        summary = self._message_thinking_summary(message)
+                    if thought:
+                        thought = thought if isinstance(thought, str) else str(thought)
+                        thinking_parts.append(thought)
                         emitted = True
-                        on_thought_delta(thought if isinstance(thought, str) else str(thought))
+                        # Native thinking is private model-internal content.
+                        # Never turn it into a fake reasoning-summary paragraph.
+                        # A user-facing panel is populated only by an explicit
+                        # provider summary (handled below).
+                    if summary:
+                        summary = summary if isinstance(summary, str) else str(summary)
+                        summary_parts.append(summary)
+                        if callable(on_thought_delta):
+                            on_thought_delta(summary)
                     if not token:
                         continue
                     if not isinstance(token, str):
@@ -647,6 +830,20 @@ class OllamaBrain:
                         on_token(token)
                 break
             except Exception as exc:
+                # If the server rejected think= (the model genuinely does not
+                # support thinking), retry once WITHOUT it so a non-reasoning
+                # model still answers instead of erroring out. Think is a user
+                # request, not a hard failure; only pre-first-chunk rejections
+                # are safe to replay (no tokens reached the UI yet).
+                if (
+                    not emitted
+                    and not think_disabled
+                    and "think" in kwargs
+                    and is_think_rejection(exc)
+                ):
+                    think_disabled = True
+                    kwargs.pop("think", None)
+                    continue
                 # Retrying after tokens already reached the UI would duplicate
                 # output; only pre-first-chunk failures (the server rejected
                 # the request before producing anything) are safe to replay.
@@ -663,6 +860,7 @@ class OllamaBrain:
                 )
                 time.sleep(wait)
 
+        # No provider summary means no Thinking-panel output.
         return "".join(chunks)
 
     def c_gen(self, prompt, json_mode=False):

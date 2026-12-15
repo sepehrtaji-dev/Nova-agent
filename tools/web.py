@@ -5,11 +5,14 @@ import ssl
 import ipaddress
 import socket
 import json
+import threading
+from agent.cancellation import GenerationCancelled, raise_if_cancelled
 import re
 import urllib.parse
 import urllib.error
 import urllib.request
 import unicodedata
+from defusedxml import ElementTree as ET
 
 
 class WebSearchTool:
@@ -172,6 +175,7 @@ class WebSearchTool:
                 "https://www.bing.com/search",
                 {"q": query, "count": "10", "setlang": "en", "mkt": "en-US", "cc": "US"},
             ),
+            ("yahoo_rss", "https://search.yahoo.com/rss", {"p": query}),
         )
         errors = []
         for provider, endpoint, params in providers:
@@ -193,9 +197,20 @@ class WebSearchTool:
                 if len(raw) > 2_000_000:
                     errors.append(f"{provider}: response exceeded 2 MB")
                     continue
-                parser = SearchResultParser(provider)
-                parser.feed(raw.decode("utf-8", errors="replace"))
-                parser.close()
+                if provider == "yahoo_rss":
+                    parsed_feed = ET.fromstring(raw)
+                    feed_results = []
+                    for entry in parsed_feed.findall(".//item"):
+                        feed_results.append({
+                            "title": entry.findtext("title", default=""),
+                            "url": entry.findtext("link", default=""),
+                            "snippet": entry.findtext("description", default=""),
+                        })
+                    parser = type("ParsedFeed", (), {"results": feed_results})()
+                else:
+                    parser = SearchResultParser(provider)
+                    parser.feed(raw.decode("utf-8", errors="replace"))
+                    parser.close()
                 cleaned = []
                 seen = set()
                 for item in parser.results:
@@ -314,6 +329,88 @@ class WebSearchTool:
         text = " ".join(text.split())
         return text[:limit]
 
+    @staticmethod
+    def _extract_html_text(document):
+        """Convert a page to readable text without flattening its structure."""
+        from html.parser import HTMLParser
+
+        class Extractor(HTMLParser):
+            HIDDEN = {"script", "style", "noscript", "svg"}
+            OPTIONAL_HIDDEN = {"nav", "footer", "aside"}
+            BLOCK = {"p", "div", "section", "article", "main", "header", "blockquote", "pre"}
+
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.parts = []
+                self.hidden_depth = 0
+                self.optional_hidden_stack = []
+                self.optional_hidden_parts = []
+                self.links = []
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if self.hidden_depth:
+                    if tag in self.HIDDEN: self.hidden_depth += 1
+                    return
+                if tag in self.HIDDEN:
+                    self.hidden_depth = 1
+                    return
+                if self.optional_hidden_stack:
+                    if tag in self.OPTIONAL_HIDDEN:
+                        self.optional_hidden_stack.append(tag)
+                    return
+                if tag in self.OPTIONAL_HIDDEN:
+                    self.optional_hidden_stack.append(tag)
+                    self.optional_hidden_parts = []
+                    return
+                if tag in self.BLOCK: self.parts.append("\n\n")
+                if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                    self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
+                elif tag == "li":
+                    self.parts.append("\n• ")
+                elif tag == "br":
+                    self.parts.append("\n")
+                elif tag == "img" and attrs.get("alt"):
+                    self.parts.append(" [Image: " + attrs["alt"] + "] ")
+                elif tag == "a":
+                    self.links.append((attrs.get("href", ""), []))
+
+            def handle_data(self, data):
+                if self.hidden_depth: return
+                if self.optional_hidden_stack:
+                    self.optional_hidden_parts.append(data)
+                    return
+                self.parts.append(data)
+                if self.links: self.links[-1][1].append(data)
+
+            def handle_endtag(self, tag):
+                if self.hidden_depth:
+                    if tag in self.HIDDEN: self.hidden_depth = max(0, self.hidden_depth - 1)
+                    return
+                if self.optional_hidden_stack:
+                    if tag in self.optional_hidden_stack:
+                        index = len(self.optional_hidden_stack) - 1 - self.optional_hidden_stack[::-1].index(tag)
+                        del self.optional_hidden_stack[index:]
+                        if not self.optional_hidden_stack:
+                            self.optional_hidden_parts = []
+                    return
+                if tag == "a" and self.links:
+                    href, label_parts = self.links.pop()
+                    label = " ".join(" ".join(label_parts).split())
+                    if href.startswith(("http://", "https://")) and href not in label:
+                        self.parts.append(" (" + href + ")")
+                if tag in self.BLOCK or tag == "li": self.parts.append("\n")
+
+        parser = Extractor()
+        parser.feed(str(document or ""))
+        parser.close()
+        # If a navigation/aside/footer element is malformed and never closes,
+        # retain its buffered text rather than hiding the rest of the document.
+        if parser.optional_hidden_stack:
+            parser.parts.extend(parser.optional_hidden_parts)
+        lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
+        return "\n".join(line for line in lines if line).strip()
+
     def _resolve_public_url(self, url):
         """Validate a URL and return its resolved public IPs for connection pinning."""
         parsed = urllib.parse.urlsplit(str(url).strip())
@@ -362,7 +459,7 @@ class WebSearchTool:
         """Reject local/private destinations before making outbound requests."""
         return self._resolve_public_url(url)[0]
 
-    def fetch(self, input_data):
+    def fetch(self, input_data, cancel_event=None):
         """Input object: {"url": "https://public.example/path"}. Fetches bounded readable text from a public HTTP/HTTPS page; private/local destinations are rejected."""
         if isinstance(input_data, dict):
             url = input_data.get("url", "")
@@ -379,9 +476,11 @@ class WebSearchTool:
         if not isinstance(url, str) or not url.strip():
             return "WEB_FETCH_ERROR: A URL is required."
 
+        raise_if_cancelled(cancel_event)
         pinned_addresses = {}
 
         def pin_url(candidate):
+            raise_if_cancelled(cancel_event)
             clean_url, hostname, addresses = self._resolve_public_url(candidate)
             # Use a resolved address for the actual socket, rather than allowing
             # urllib/libcurl to resolve the hostname a second time (DNS rebinding).
@@ -395,6 +494,7 @@ class WebSearchTool:
 
         class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
+                raise_if_cancelled(cancel_event)
                 absolute = urllib.parse.urljoin(req.full_url, newurl)
                 pin_url(absolute)
                 return super().redirect_request(req, fp, code, msg, headers, absolute)
@@ -460,7 +560,16 @@ class WebSearchTool:
 
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": self.user_agent, "Accept": "text/html,text/plain,application/json,application/xml"},
+            headers={
+                "User-Agent": self.user_agent,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.6",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
+                "Sec-Fetch-Dest": "document",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "none",
+            },
         )
         # Ignore ambient proxy settings: proxying would bypass the pinned socket.
         opener = urllib.request.build_opener(
@@ -469,8 +578,36 @@ class WebSearchTool:
             PinnedHTTPHandler,
             PinnedHTTPSHandler,
         )
+        response_holder = {}
+        watcher_stop = threading.Event()
+
+        def close_response_when_cancelled():
+            # Closing the active response interrupts a blocked socket read.
+            while not watcher_stop.wait(0.05):
+                if cancel_event is not None and cancel_event.is_set():
+                    response = response_holder.get("response")
+                    if response is not None:
+                        try:
+                            response.close()
+                        except Exception:
+                            pass
+                        return
+                    # opener.open() may still be establishing the connection;
+                    # keep watching so the response is closed as soon as it exists.
+
+        watcher = None
+        if cancel_event is not None:
+            watcher = threading.Thread(
+                target=close_response_when_cancelled,
+                name="NovaWebFetchCancel",
+                daemon=True,
+            )
+            watcher.start()
         try:
+            raise_if_cancelled(cancel_event)
             with opener.open(request, timeout=15) as response:
+                response_holder["response"] = response
+                raise_if_cancelled(cancel_event)
                 content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type and not (
                     content_type.startswith("text/")
@@ -478,12 +615,20 @@ class WebSearchTool:
                 ):
                     return f"WEB_FETCH_ERROR: Unsupported content type: {content_type or 'unknown'}"
                 raw = response.read(1_000_001)
+                raise_if_cancelled(cancel_event)
                 if len(raw) > 1_000_000:
                     return "WEB_FETCH_ERROR: Page exceeds the 1 MB response limit."
                 final_url = response.geturl()
                 self._validate_public_url(final_url)
+        except GenerationCancelled:
+            raise
         except Exception as exc:
+            raise_if_cancelled(cancel_event)
             return f"WEB_FETCH_ERROR: {type(exc).__name__}: {exc}"
+        finally:
+            watcher_stop.set()
+            if watcher is not None:
+                watcher.join(timeout=0.2)
 
         charset = "utf-8"
         try:
@@ -496,9 +641,7 @@ class WebSearchTool:
             # Unknown or invalid header charset (e.g. iso-8859-11): fall back.
             document = raw.decode("utf-8", errors="replace")
         if "html" in content_type:
-            document = re.sub(r"(?is)<(script|style|noscript|svg)\b[^>]*>.*?</\1\s*>", " ", document)
-            document = re.sub(r"(?s)<[^>]+>", " ", document)
-            document = html.unescape(document)
+            document = self._extract_html_text(document)
         document = re.sub(r"[ \t\r\f\v]+", " ", document)
         document = re.sub(r"\n\s*\n+", "\n\n", document).strip()
         if not document:
@@ -508,6 +651,7 @@ class WebSearchTool:
             "WEB_FETCH_SUCCESS\n"
             f"URL: {final_url}\n"
             f"Content-Type: {content_type or 'unknown'}\n"
+            "Source: direct fetch\n"
             f"Characters: {len(document)}\n"
             "BEGIN_PAGE_TEXT\n"
             f"{document[:12000]}\n"

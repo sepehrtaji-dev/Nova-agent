@@ -18,6 +18,7 @@ import os
 from model.ollama import OllamaBrain
 from model.remote import OpenAICompatibleBrain
 from model.anthropic import AnthropicBrain
+from model.openai_responses import OpenAIResponsesBrain, requires_responses_tool_calling
 
 VALID_PROVIDERS = ("local", "remote", "auto")
 
@@ -52,7 +53,21 @@ def build_brain(model=None):
 
     if provider == "remote" or (provider == "auto" and remote_is_configured()):
         api_provider = os.getenv('NOVA_API_PROVIDER', 'openai').strip().lower()
-        brain_class = AnthropicBrain if api_provider == 'anthropic' else OpenAICompatibleBrain
+        if api_provider == 'anthropic':
+            brain_class = AnthropicBrain
+        else:
+            configured_model = str(model or os.getenv("NOVA_API_MODEL", "")).strip()
+            base_url = os.getenv("NOVA_API_BASE_URL", "https://api.openai.com/v1").strip().casefold()
+            protocol = os.getenv("NOVA_API_PROTOCOL", "auto").strip().casefold()
+            use_responses = (
+                protocol == "responses"
+                or (
+                    protocol == "auto"
+                    and "api.openai.com" in base_url
+                    and requires_responses_tool_calling(configured_model)
+                )
+            )
+            brain_class = OpenAIResponsesBrain if use_responses else OpenAICompatibleBrain
         brain = brain_class(model=model)
         if not brain.is_configured():
             raise RuntimeError(

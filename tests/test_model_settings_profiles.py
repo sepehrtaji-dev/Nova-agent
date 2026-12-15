@@ -48,5 +48,24 @@ class ModelProfileSettingsTests(unittest.TestCase):
             self.assertEqual(os.environ["NOVA_MODEL"], "qwen2.5:3b")
 
 
+    def test_context_window_setting_is_applied_and_bounded(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            applied = apply_to_environment({
+                "provider": "local",
+                "context_window_tokens": "32768",
+            })
+            self.assertEqual(applied["NOVA_NUM_CTX"], "32768")
+            self.assertEqual(applied["NOVA_TOOL_NUM_CTX"], "32768")
+            self.assertEqual(os.environ["NOVA_NUM_CTX"], "32768")
+            self.assertEqual(os.environ["NOVA_TOOL_NUM_CTX"], "32768")
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            applied = apply_to_environment({
+                "provider": "local",
+                "context_window_tokens": "999999",
+            })
+            self.assertEqual(applied["NOVA_NUM_CTX"], "131072")
+
+
 if __name__ == "__main__":
     unittest.main()

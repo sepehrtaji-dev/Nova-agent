@@ -5,6 +5,9 @@ import shlex
 import shutil
 import signal
 import ntpath
+import time
+
+from agent.cancellation import GenerationCancelled
 
 # Windows cmd.exe builtins: they exist only inside the shell, so shell=False
 # cannot run them. Listed so the tool can explain instead of failing obscurely.
@@ -22,6 +25,38 @@ _POSIX_ONLY = {
     "chown", "find", "xargs", "head", "tail", "wc", "sort", "uniq", "tee",
     "ln", "df", "du", "ps", "kill", "which", "bash", "sh", "env",
 }
+
+
+def _terminate_process_tree(process, windows=None):
+    """Terminate the whole command tree, not only its direct parent process."""
+    is_windows = os.name == "nt" if windows is None else bool(windows)
+    if is_windows:
+        try:
+            # process.kill() only terminates the direct child on Windows.
+            # taskkill /T also terminates descendants that inherited our pipes.
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+                check=False,
+            )
+        except Exception:
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+        return
+
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except OSError:
+        try:
+            process.kill()
+        except OSError:
+            pass
 
 
 def _has_recursive_flag(token):
@@ -48,18 +83,100 @@ class TerminalTool:
         )
         os.makedirs(self.projects_path, exist_ok=True)
 
-    def _get_cwd(self, location):
+    def _get_cwd(self, location, working_directory="."):
+        """Resolve a folder beneath the selected workspace, never outside it."""
         location = (location or "projects").lower().strip()
-
         if location == "desktop":
-            return self.desktop_path
+            base = os.path.realpath(self.desktop_path)
+        elif location == "projects":
+            base = os.path.realpath(self.projects_path)
+        else:
+            raise ValueError("Invalid location. Use 'projects' or 'desktop'.")
 
-        if location == "projects":
-            return self.projects_path
+        relative = str(working_directory or ".").strip() or "."
+        if os.path.isabs(relative) or ntpath.isabs(relative):
+            raise ValueError("working_directory must be relative to the selected workspace.")
+        target = os.path.realpath(os.path.join(base, relative))
+        try:
+            inside = os.path.commonpath((base, target)) == base
+        except ValueError:
+            inside = False
+        if not inside:
+            raise ValueError("working_directory cannot escape the selected workspace.")
+        if not os.path.isdir(target):
+            raise ValueError(f"Working directory does not exist: {relative}")
+        return target
 
-        raise ValueError(
-            "Invalid location. Use 'projects' or 'desktop'."
-        )
+    def _validate_argument_paths(self, cmd_args, cwd, location):
+        """Reject command arguments that resolve outside the selected workspace.
+
+        This is a conservative path-boundary check, not an OS-level sandbox:
+        executable-specific ways to access files still require OS isolation.
+        """
+        location = (location or "projects").lower().strip()
+        if location == "desktop":
+            workspace = os.path.realpath(self.desktop_path)
+        elif location == "projects":
+            workspace = os.path.realpath(self.projects_path)
+        else:
+            return "Terminal error: invalid workspace."
+
+        for token in cmd_args[1:]:
+            candidates = [token]
+            if "=" in token:
+                candidates.append(token.split("=", 1)[1])
+            # Handle common attached option values, e.g. -I../../outside
+            # and -o/tmp/output, without interpreting ordinary option names
+            # such as --verbose as paths.
+            if token.startswith("-") and not token.startswith("--") and len(token) > 2:
+                suffix = token[2:]
+                if suffix.startswith(("/", "\\", ".", "..")):
+                    candidates.append(suffix)
+
+            for candidate in candidates:
+                if not isinstance(candidate, str) or not candidate:
+                    continue
+                has_path_syntax = (
+                    "/" in candidate or "\\" in candidate
+                    or os.path.isabs(candidate) or ntpath.isabs(candidate)
+                    or candidate in {".", ".."}
+                )
+                if not has_path_syntax:
+                    continue
+                # A Windows absolute path is never valid on POSIX, even
+                # though os.path.realpath() would otherwise treat it as a
+                # relative filename containing a colon and backslashes.
+                if ntpath.isabs(candidate) and not os.path.isabs(candidate):
+                    return (
+                        "Terminal error: command arguments must stay inside "
+                        "the selected workspace."
+                    )
+                drive, _ = ntpath.splitdrive(candidate)
+                if drive:
+                    return (
+                        "Terminal error: command arguments must stay inside "
+                        "the selected workspace."
+                    )
+                # Normalize Windows separators too, so backslash traversal
+                # is caught when Nova itself is running on POSIX.
+                native_candidate = (
+                    candidate if os.name == "nt"
+                    else candidate.replace("\\", os.sep)
+                )
+                if os.path.isabs(native_candidate):
+                    resolved = os.path.realpath(native_candidate)
+                else:
+                    resolved = os.path.realpath(os.path.join(cwd, native_candidate))
+                try:
+                    inside = os.path.commonpath((workspace, resolved)) == workspace
+                except ValueError:
+                    inside = False
+                if not inside:
+                    return (
+                        "Terminal error: command arguments must stay inside "
+                        "the selected workspace."
+                    )
+        return None
 
     def _is_blocked(self, command):
         lower = command.lower().strip()
@@ -209,11 +326,13 @@ class TerminalTool:
         command = input_data
         location = "projects"
         stdin_data = None
+        working_directory = "."
 
         if isinstance(input_data, dict):
             command = input_data.get("command")
             location = input_data.get("location", "projects")
             stdin_data = input_data.get("input")
+            working_directory = input_data.get("working_directory", ".")
 
         elif isinstance(input_data, str):
             text = input_data.strip()
@@ -228,29 +347,30 @@ class TerminalTool:
                         "projects"
                     )
                     stdin_data = data.get("input")
+                    working_directory = data.get("working_directory", ".")
 
             except json.JSONDecodeError:
                 command = input_data
 
-        if not isinstance(command, str):
-            return None, None, None
-
         if not isinstance(location, str):
             location = "projects"
 
-        if stdin_data is not None and not isinstance(
-            stdin_data,
-            str
-        ):
+        if stdin_data is not None and not isinstance(stdin_data, str):
             stdin_data = str(stdin_data)
+        if not isinstance(working_directory, str) or not working_directory.strip():
+            working_directory = "."
 
-        return command.strip(), location.strip(), stdin_data
+        if not isinstance(command, str):
+            # Preserve the four-value parser contract for every input shape.
+            # run() can return its normal validation message without an
+            # unpacking error escaping before the execution try block.
+            return None, location.strip(), stdin_data, working_directory.strip()
 
-    def run(self, input_data):
-        """Input object: {\"command\": \"program and arguments\", \"location\": \"projects\"|\"desktop\", \"input\": \"optional stdin\"}. Command is required; shell wrappers are restricted."""
-        command, location, stdin_data = self._parse_input(
-            input_data
-        )
+        return command.strip(), location.strip(), stdin_data, working_directory.strip()
+
+    def run(self, input_data, cancel_event=None):
+        """Run one executable in a workspace-confined folder with bounded runtime."""
+        command, location, stdin_data, working_directory = self._parse_input(input_data)
 
         if not command:
             return (
@@ -261,11 +381,12 @@ class TerminalTool:
             return "Command blocked for safety."
 
         try:
-            cwd = self._get_cwd(location)
+            cwd = self._get_cwd(location, working_directory)
 
             self.history.append({
                 "command": command,
                 "location": location,
+                "working_directory": working_directory,
                 "input_provided": stdin_data is not None
             })
             # Limit history to last 100 entries
@@ -300,6 +421,10 @@ class TerminalTool:
 
             if not cmd_args:
                 return "Terminal error: command must be a non-empty string."
+
+            path_error = self._validate_argument_paths(cmd_args, cwd, location)
+            if path_error:
+                return path_error
 
             # On Windows, echo/dir/type/cd/copy/del are cmd.exe builtins with no
             # executable on PATH. shell=False cannot run them, and cmd.exe is
@@ -347,23 +472,33 @@ class TerminalTool:
                 popen_kwargs["stdin"] = subprocess.PIPE
 
             process = subprocess.Popen(cmd_args, **popen_kwargs)
+            deadline = time.monotonic() + 20.0
+            first_communicate = True
             try:
-                stdout, stderr = process.communicate(
-                    input=stdin_data, timeout=20
-                )
-            except subprocess.TimeoutExpired:
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise GenerationCancelled("Generation stopped by user.")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(cmd_args, 20)
+                    try:
+                        stdout, stderr = process.communicate(
+                            input=stdin_data if first_communicate else None,
+                            timeout=min(0.2, remaining),
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        first_communicate = False
+                        continue
+            except (subprocess.TimeoutExpired, GenerationCancelled):
+                cancelled = cancel_event is not None and cancel_event.is_set()
+                _terminate_process_tree(process)
                 try:
-                    if os.name != "nt":
-                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-                    else:
-                        process.kill()
-                except OSError:
-                    pass
-                # Drain the pipes so the killed process group cannot block us.
-                try:
-                    process.communicate(timeout=5)
+                    process.communicate(timeout=2)
                 except Exception:
                     pass
+                if cancelled:
+                    raise GenerationCancelled("Generation stopped by user.")
                 return (
                     "STATUS: ERROR\n"
                     "Terminal command timed out after 20 seconds.\n"
@@ -413,6 +548,8 @@ class TerminalTool:
 
             return "\n".join(output_parts)
 
+        except GenerationCancelled:
+            raise
         except Exception as e:
             return (
                 "Terminal error: "
