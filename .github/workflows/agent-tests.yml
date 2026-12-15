@@ -2,7 +2,7 @@ name: Nova agent tests
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "feat/product-grade-agent-workspace"]
   pull_request:
     branches: ["main"]
 
