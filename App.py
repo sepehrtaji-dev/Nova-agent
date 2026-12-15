@@ -1664,7 +1664,7 @@ class ModelSettingsDialog(QDialog):
 
         recommended = QLabel(
             "RECOMMENDED AGENT MODELS  ·  Ollama\n"
-            "Qwen2.5-Coder 14B  ·  qwen2.5-coder:14b-instruct\n"
+            "Qwen2.5-Coder 14B  ·  qwen2.5-coder:14b\n"
             "GPT-OSS 20B  ·  gpt-oss:20b\n"
             "Gemma 4  ·  gemma4\n"
             "Qwen3.5 35B-A3B  ·  qwen3.5:35b-a3b (high-memory model)\n"
