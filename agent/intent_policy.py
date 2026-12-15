@@ -59,17 +59,39 @@ _RESOURCE_REFERENCE = re.compile(
     r"\b[\w./-]+\.(?:md|markdown|py|js|ts|tsx|jsx|java|cpp|h|rs|go|json|ya?ml|toml)\b)",
     re.IGNORECASE,
 )
+# Persian routing is deliberately phrase-based: \b is not reliable for all
+# Persian/Arabic-script word boundaries in Python's Unicode regex engine.
+_PERSIAN_ACTION = (
+    "بساز", "ایجاد کن", "درست کن", "بنویس", "ویرایش کن", "تغییر بده",
+    "اصلاح کن", "فیکس کن", "رفع کن", "برطرف کن", "اجرا کن", "ران کن",
+    "تست کن", "باز کن", "بخوان", "بخون", "بررسی کن", "تحلیل کن",
+    "جستجو کن", "جست‌وجو کن", "سرچ کن", "پیدا کن", "لیست کن",
+    "نمایش بده", "نشون بده", "مقایسه کن", "دانلود کن", "ذخیره کن",
+)
+_PERSIAN_RESEARCH = (
+    "سرچ", "جستجو", "جست‌وجو", "توی اینترنت", "در اینترنت", "در وب",
+    "آنلاین", "خبرهای جدید", "آخرین اخبار", "تحقیق کن", "منابع را پیدا",
+)
+_PERSIAN_VAGUE = ("یه چیز کوچیک", "یک چیز کوچک", "یه پروژه کوچیک",
+                  "یک پروژه کوچک", "یه چیز ساده", "یک چیز ساده")
+_PERSIAN_EXPLORATORY = ("حوصلم سر رفته", "حوصله‌ام سر رفته", "حوصله ام سر رفته",
+                        "دلم می‌خواد", "دلم میخواد", "شاید بد نباشه")
 
 
 def requires_clarification_before_action(message: str) -> bool:
     """True when the user expresses interest but has not selected a target."""
     text = " ".join(str(message or "").split())
-    return bool(
-        text
-        and _EXPLORATORY.search(text)
-        and _BUILD_VERB.search(text)
+    english_vague = bool(
+        text and _EXPLORATORY.search(text) and _BUILD_VERB.search(text)
         and _VAGUE_BUILD_TARGET.search(text)
     )
+    lowered = text.casefold()
+    persian_vague = (
+        any(phrase in lowered for phrase in _PERSIAN_EXPLORATORY)
+        and any(phrase in lowered for phrase in ("بساز", "درست کنیم", "ایجاد کنیم", "بسازیم"))
+        and any(phrase in lowered for phrase in _PERSIAN_VAGUE)
+    )
+    return english_vague or persian_vague
 
 
 def should_use_tools(message: str) -> bool:
@@ -84,6 +106,11 @@ def should_use_tools(message: str) -> bool:
         return False
 
     if re.fullmatch(r"(?:prs?|pull requests?|issues?)", text, re.IGNORECASE):
+        return True
+    lowered = text.casefold()
+    if any(phrase in lowered for phrase in _PERSIAN_RESEARCH):
+        return True
+    if any(phrase in lowered for phrase in _PERSIAN_ACTION):
         return True
     if re.search(r"\b(?:github|noviqx)\b", text, re.IGNORECASE) and _ACTION.search(text):
         return True
