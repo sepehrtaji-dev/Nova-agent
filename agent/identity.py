@@ -43,7 +43,7 @@ NOVA_CAPABILITIES = (
 def identity_lines() -> list[str]:
     """Static, prose-free identity facts safe to put in any prompt."""
     return [
-        f"Name: {NOVA_NAME} {NOVA_VERSION}",
+        f"Name: {NOVA_NAME}",
         f"Developer: {NOVA_DEVELOPER}",
         f"Source: {NOVA_REPOSITORY} ({NOVA_LICENSE})",
         f"Dedicated GitHub App bot identity: {NOVIQX_GITHUB_BOT_LOGIN} (NoviqX; separate from Nova developer identity and model provider).",
@@ -56,7 +56,7 @@ def identity_lines() -> list[str]:
 def identity_sentence() -> str:
     """Static identity sentence. Contains no runtime claims."""
     return (
-        f"I'm {NOVA_NAME} {NOVA_VERSION}, developed by {NOVA_DEVELOPER}. "
+        f"I'm {NOVA_NAME}, developed by {NOVA_DEVELOPER}. "
         f"I'm open source: {NOVA_REPOSITORY}. "
         "I can search the web, write and run code, and solve math questions "
         "when those tools are enabled."
