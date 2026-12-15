@@ -94,7 +94,7 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
                     "type": "function_call",
                     "call_id": "call-keep",
                     "name": "web_search",
-                    "arguments": "{\\"query\\":\\"Nova\\"}",
+                    "arguments": json.dumps({"query": "Nova"}),
                 },
                 {
                     "type": "function_call",
