@@ -115,6 +115,20 @@ class ToolRegistry:
         return "actual tool result"
 
 
+class ConfirmedVerification:
+    status = "confirmed"
+    message = "confirmed"
+    evidence = "test evidence"
+
+    def confirmed(self):
+        return True
+
+
+class ConfirmingVerifier:
+    def verify(self, name, encoded, result):
+        return ConfirmedVerification()
+
+
 class ToolLoopActivityEventTests(unittest.TestCase):
     def _loop(self, responses, events):
         brain = StreamedNativeBrain(responses)
@@ -129,7 +143,7 @@ class ToolLoopActivityEventTests(unittest.TestCase):
         loop = ToolCallingLoop(
             brain=brain,
             tools=registry,
-            verifier=None,
+            verifier=ConfirmingVerifier(),
             allowed_tools={"web_search"},
             status=events.append,
             on_answer_delta=lambda token: events.append("DELTA:" + token),
