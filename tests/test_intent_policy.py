@@ -60,6 +60,14 @@ class IntentPolicyTests(unittest.TestCase):
         self.assertTrue(should_use_tools("What is the latest Python release?"))
         self.assertTrue(should_use_tools("Search the web for recent Qwen releases"))
 
+    def test_browser_search_synonyms_enter_tool_loop(self):
+        for message in (
+            "Please Google the latest Qwen coding model",
+            "Browse the web for current Ollama support",
+            "Find out about recent Qwen releases",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(should_use_tools(message))
     def test_persian_search_and_desktop_actions_enter_tool_loop(self):
         for message in (
             "توی اینترنت سرچ کن",
