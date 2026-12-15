@@ -62,6 +62,45 @@ class ChatStoreTests(unittest.TestCase):
             self.assertEqual(store.get_conversation_context(first), updated)
             self.assertEqual(store.get_conversation_context(second), [])
 
+    def test_execution_state_is_persisted_and_isolated_between_chats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ChatStore(Path(directory) / "chats.sqlite3")
+            first = store.create_chat()
+            second = store.create_chat()
+            state = {
+                "last_run_state": {
+                    "goal": "Build a calculator",
+                    "status": "completed",
+                    "completed": True,
+                },
+                "last_plan": {"steps": [{"description": "Run tests", "status": "completed"}]},
+            }
+
+            store.save_execution_state(first, state)
+
+            self.assertEqual(store.get_execution_state(first), state)
+            self.assertEqual(store.get_execution_state(second), {})
+
+            store.save_execution_state(first, {
+                "last_run_state": {"goal": "Build a calculator", "status": "needs_attention"},
+            })
+            self.assertEqual(
+                store.get_execution_state(first)["last_run_state"]["status"],
+                "needs_attention",
+            )
+            self.assertEqual(store.get_execution_state(second), {})
+
+    def test_execution_state_is_deleted_with_its_chat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ChatStore(Path(directory) / "chats.sqlite3")
+            chat_id = store.create_chat()
+            store.save_execution_state(chat_id, {
+                "last_run_state": {"goal": "Temporary task", "completed": True},
+            })
+
+            self.assertTrue(store.delete_chat(chat_id))
+            self.assertEqual(store.get_execution_state(chat_id), {})
+
     def test_user_message_does_not_choose_chat_title(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ChatStore(Path(directory) / "chats.sqlite3")
