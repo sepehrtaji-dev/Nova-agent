@@ -342,10 +342,14 @@ def select_tools_for_request(core, message, allowed_tools, conversation_history=
         and (
             re.search(
                 r"\b(?:file|folder|project|repo|repository|document|terminal|command|"
-                r"script|code|website|webpage|url|link|chat|conversation|settings)\b",
+                r"script|website|webpage|url|link|chat|conversation|settings)\b",
                 desktop_target_match.group(0),
             )
             or re.search(r"\.[a-z0-9]{1,8}\b", desktop_target_match.group(0))
+            or (
+                re.search(r"\bcode\b", desktop_target_match.group(0))
+                and not re.search(r"\b(?:vs|visual\s+studio)\s+code\b", desktop_target_match.group(0))
+            )
         )
     )
     desktop_request = bool(re.search(
