@@ -1,0 +1,155 @@
+import json
+import unittest
+from unittest import mock
+
+from model.openai_responses import (
+    OpenAIResponsesBrain,
+    requires_responses_tool_calling,
+)
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return json.dumps(self.payload).encode("utf-8")
+
+
+class OpenAIResponsesBrainTests(unittest.TestCase):
+    def setUp(self):
+        self.brain = OpenAIResponsesBrain(
+            model="gpt-6.3-astra",
+            api_key="test-key",
+            base_url="https://api.openai.com/v1",
+        )
+
+    def test_detects_models_that_require_responses_for_tool_calls(self):
+        for model in (
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6.1-sol",
+        ):
+            with self.subTest(model=model):
+                self.assertTrue(requires_responses_tool_calling(model))
+        self.assertFalse(requires_responses_tool_calling("gpt-5.6"))
+        self.assertFalse(requires_responses_tool_calling("qwen-local"))
+
+    def test_converts_native_tool_history_to_responses_items(self):
+        messages = [
+            {"role": "user", "content": "Search for Nova."},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "call-search",
+                    "type": "function",
+                    "function": {
+                        "name": "web_search",
+                        "arguments": {"query": "Nova agent"},
+                    },
+                }],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-search",
+                "name": "web_search",
+                "content": "{\"ok\": true}",
+            },
+        ]
+        self.assertEqual(self.brain._responses_input(messages), [
+            {"role": "user", "content": "Search for Nova."},
+            {
+                "type": "function_call",
+                "call_id": "call-search",
+                "name": "web_search",
+                "arguments": "{\"query\": \"Nova agent\"}",
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "call-search",
+                "output": "{\"ok\": true}",
+            },
+        ])
+
+    def test_sends_responses_payload_and_normalizes_function_call(self):
+        response = {
+            "id": "resp_123",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_1",
+                    "name": "web_search",
+                    "arguments": "{\"query\":\"Nova\"}",
+                }
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 4},
+        }
+        with mock.patch(
+            "model.openai_responses.urllib.request.urlopen",
+            return_value=FakeResponse(response),
+        ) as urlopen:
+            result = self.brain.generate_tool_turn(
+                messages=[{"role": "user", "content": "Search Nova."}],
+                tools=[{
+                    "type": "function",
+                    "function": {
+                        "name": "web_search",
+                        "description": "Search the web",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                        },
+                    },
+                }],
+                system_prompt="Nova system",
+                options={"reasoning_effort": "high", "temperature": 0.1},
+            )
+
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertTrue(request.full_url.endswith("/responses"))
+        self.assertEqual(payload["instructions"], "Nova system")
+        self.assertEqual(payload["reasoning"], {"effort": "high"})
+        self.assertNotIn("temperature", payload)
+        self.assertFalse(payload["store"])
+        self.assertEqual(payload["tools"][0]["name"], "web_search")
+        self.assertEqual(result["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(result["tool_calls"][0]["function"]["name"], "web_search")
+        self.assertEqual(
+            json.loads(result["tool_calls"][0]["function"]["arguments"]),
+            {"query": "Nova"},
+        )
+
+    def test_extracts_final_text_from_responses_message_items(self):
+        response = {
+            "status": "completed",
+            "output": [{
+                "type": "message",
+                "content": [{"type": "output_text", "text": "Research complete."}],
+            }],
+        }
+        with mock.patch(
+            "model.openai_responses.urllib.request.urlopen",
+            return_value=FakeResponse(response),
+        ):
+            result = self.brain.generate_tool_turn(
+                messages=[{"role": "user", "content": "Summarize."}],
+                tools=[],
+            )
+        self.assertEqual(result["content"], "Research complete.")
+        self.assertEqual(result["tool_calls"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
