@@ -130,6 +130,18 @@ class EffortAwareBrain:
 
     @property
     def supports_tool_calls(self):
+        capabilities = self.get_model_capabilities()
+        advertised = capabilities.get("supports_tool_calls")
+        if advertised is not None:
+            return bool(advertised)
+        backend_support = getattr(self.brain, "supports_tool_calls", None)
+        if callable(backend_support):
+            try:
+                value = backend_support()
+                if value is not None:
+                    return bool(value)
+            except Exception:
+                pass
         return callable(getattr(self.brain, "generate_tool_turn", None))
 
     def generate_tool_turn(self, messages, tools, system_prompt=None, options=None):
