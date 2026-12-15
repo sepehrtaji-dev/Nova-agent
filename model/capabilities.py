@@ -26,7 +26,8 @@ def _field(value, name, default=None):
 
 
 def _result(*, supports_thinking=False, effort_levels=(), source="unknown",
-            can_disable_thinking=True, summary_channel=False, default_effort=None):
+            can_disable_thinking=True, summary_channel=False, default_effort=None,
+            supports_tool_calls=None):
     levels = tuple(value for value in EFFORT_ORDER if value in set(effort_levels))
     default = str(default_effort or "").strip().casefold()
     if default not in levels:
@@ -38,6 +39,9 @@ def _result(*, supports_thinking=False, effort_levels=(), source="unknown",
         "default_effort": default,
         "can_disable_thinking": bool(can_disable_thinking),
         "summary_channel": bool(summary_channel),
+        "supports_tool_calls": (
+            bool(supports_tool_calls) if supports_tool_calls is not None else None
+        ),
         "source": str(source),
     }
 
@@ -45,6 +49,11 @@ def _result(*, supports_thinking=False, effort_levels=(), source="unknown",
 def ollama_model_capabilities(info):
     """Parse Ollama /api/show thinking.values and capabilities metadata."""
     probe_error = _field(info, "probe_error", None)
+    advertised = _field(info, "capabilities", None)
+    tool_support = None
+    if isinstance(advertised, (list, tuple, set)):
+        advertised_names = {str(value).strip().casefold() for value in advertised}
+        tool_support = "tools" in advertised_names
     metadata = _field(info, "thinking", {}) or {}
     values = _field(metadata, "values", None)
     if isinstance(values, (list, tuple)):
@@ -67,6 +76,7 @@ def ollama_model_capabilities(info):
             can_disable_thinking=can_disable,
             summary_channel=supports,
             default_effort=default,
+            supports_tool_calls=tool_support,
         )
         if probe_error:
             result["probe_error"] = str(probe_error)
@@ -79,6 +89,7 @@ def ollama_model_capabilities(info):
         source="ollama:/api/show",
         can_disable_thinking=False,
         summary_channel=supports,
+        supports_tool_calls=tool_support,
     )
     if probe_error:
         result["probe_error"] = str(probe_error)
