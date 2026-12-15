@@ -543,6 +543,7 @@ class ToolCallingLoop:
         })
         self._status("MODEL_ANSWER_RESET")
         return True
+
     def _record_plan(self, output):
         """Remember the model's task checklist and publish it to the UI."""
         try:
