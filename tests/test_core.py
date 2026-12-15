@@ -1029,6 +1029,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(response, "What kind of project sounds fun?")
         core._ask_conversationally.assert_called_once()
         core._ask_with_native_tool_calls.assert_not_called()
+        self.assertIsNone(core.execution_state.get("last_run_state"))
 
     def test_malformed_json_like_memory_output_is_detected(self):
         self.assertTrue(
