@@ -198,11 +198,20 @@ def load_settings() -> dict:
         profile_secrets.update(legacy_profile_keys)
         secrets["remote_profiles"] = profile_secrets
     if migrated:
-        _write_secret_store(secrets, path)
-        sanitized = dict(stored)
-        sanitized.pop("api_key", None)
-        sanitized["remote_models"] = json.dumps(profiles, ensure_ascii=False)
-        _write_settings_file(path, sanitized)
+        try:
+            _write_secret_store(secrets, path)
+            sanitized = dict(stored)
+            sanitized.pop("api_key", None)
+            sanitized["remote_models"] = json.dumps(profiles, ensure_ascii=False)
+            _write_settings_file(path, sanitized)
+        except OSError:
+            # Keep the application usable if an existing settings directory
+            # becomes read-only. The legacy file remains untouched until the
+            # user can save credentials successfully from Settings.
+            secrets["api_key"] = legacy_api_key or secrets.get("api_key", "")
+            profile_secrets = dict(secrets.get("remote_profiles") or {})
+            profile_secrets.update(legacy_profile_keys)
+            secrets["remote_profiles"] = profile_secrets
 
     values["api_key"] = str(secrets.get("api_key") or "")
     profile_secrets = secrets.get("remote_profiles") or {}
@@ -325,20 +334,34 @@ def apply_to_environment(settings: dict) -> dict:
     return applied
 
 
+def _selected_remote_profile(settings):
+    profiles = _parse_remote_profiles(settings.get("remote_models", "[]"))
+    selected_id = str(settings.get("active_remote_model_id", "") or "")
+    return next((
+        item for item in profiles
+        if str(item.get("id", "")) == selected_id
+    ), {})
+
+
 def remote_ready(settings: dict) -> bool:
+    profile = _selected_remote_profile(settings)
+    model = str(profile.get("model") or settings.get("api_model", "")).strip()
+    key = str(profile.get("api_key") or settings.get("api_key", "")).strip()
     return bool(
         str(settings.get("provider", "")).strip().lower() == "remote"
-        and str(settings.get("api_model", "")).strip()
-        and str(settings.get("api_key", "")).strip()
+        and model and key
     )
 
 
 def summarise(settings: dict) -> str:
     """One-line, honest description of the configured backend for display."""
     if remote_ready(settings):
-        host = str(settings.get("api_base_url", "")).split("//")[-1].split("/")[0]
+        profile = _selected_remote_profile(settings)
+        model = str(profile.get("model") or settings.get("api_model", ""))
+        base_url = str(profile.get("base_url") or settings.get("api_base_url", ""))
+        host = base_url.split("//")[-1].split("/")[0]
         return (
-            f"Remote model '{settings.get('api_model')}' via {host or 'remote'} "
+            f"Remote model '{model}' via {host or 'remote'} "
             "\u2014 prompts and tool results are sent to that provider."
         )
     if str(settings.get("provider", "")).strip().lower() == "remote":
