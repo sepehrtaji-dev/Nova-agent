@@ -162,14 +162,14 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
                     },
                 }],
                 system_prompt="Nova system",
-                options={"reasoning_effort": "high", "temperature": 0.1},
+                options={"reasoning_effort": "high", "temperature": 0.1, "show_reasoning": True},
             )
 
         request = urlopen.call_args.args[0]
         payload = json.loads(request.data)
         self.assertTrue(request.full_url.endswith("/responses"))
         self.assertEqual(payload["instructions"], "Nova system")
-        self.assertEqual(payload["reasoning"], {"effort": "high"})
+        self.assertEqual(payload["reasoning"], {"effort": "high", "summary": "auto"})
         self.assertNotIn("temperature", payload)
         self.assertFalse(payload["store"])
         self.assertEqual(payload["tools"][0]["name"], "web_search")
@@ -217,11 +217,13 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
             }],
         }
         events = [
+            {"type": "response.reasoning_summary_text.delta", "delta": "Checking the search request."},
             {"type": "response.output_text.delta", "delta": "Searching "},
             {"type": "response.output_text.delta", "delta": "now."},
             {"type": "response.completed", "response": response},
         ]
         streamed = []
+        summaries = []
         with mock.patch(
             "model.openai_responses.urllib.request.urlopen",
             return_value=FakeStreamResponse(events),
@@ -229,13 +231,44 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
             result = self.brain.generate_tool_turn_stream(
                 messages=[{"role": "user", "content": "Search Nova."}],
                 tools=[],
+                options={"reasoning_effort": "high", "show_reasoning": True},
                 on_token=streamed.append,
+                on_thought_delta=summaries.append,
             )
         payload = json.loads(urlopen.call_args.args[0].data)
         self.assertTrue(payload["stream"])
         self.assertEqual(streamed, ["Searching ", "now."])
+        self.assertEqual(summaries, ["Checking the search request."])
+        self.assertEqual(payload["reasoning"], {"effort": "high", "summary": "auto"})
         self.assertEqual(result["content"], "Searching now.")
         self.assertEqual(result["tool_calls"][0]["id"], "call_stream")
+
+    def test_normalizer_exposes_only_provider_reasoning_summary(self):
+        result = OpenAIResponsesBrain._normalize_tool_response({
+            "status": "completed",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "summary": [{
+                        "type": "summary_text",
+                        "text": "Validated the tool result against the request.",
+                    }],
+                    "content": [{
+                        "type": "reasoning_text",
+                        "text": "PRIVATE INTERNAL REASONING MUST NOT BE SHOWN",
+                    }],
+                },
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "Done."}],
+                },
+            ],
+        })
+        self.assertEqual(
+            result["thinking"], "Validated the tool result against the request."
+        )
+        self.assertNotIn("PRIVATE INTERNAL REASONING", result["thinking"])
+        self.assertEqual(result["content"], "Done.")
 
     def test_extracts_final_text_from_responses_message_items(self):
         response = {
