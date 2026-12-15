@@ -2784,6 +2784,7 @@ class NovaWindow(QMainWindow):
         self.core.set_access(**access)
         self._apply_effort(self._effort)
         self.current_chat_id = str(chat_id)
+        self._restore_core_memory(self.current_chat_id)
         self.input.setPlaceholderText("Message Nova…")
         self._context_full = False
         self._set_context_usage(0, max(1024, int(self._settings.get("context_window_tokens", "16384") or 16384) - 1536))
