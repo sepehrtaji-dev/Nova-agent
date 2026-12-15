@@ -1972,7 +1972,6 @@ class NovaWindow(QMainWindow):
         self.chat_store = ChatStore()
         saved_chats = self.chat_store.list_chats()
         self.current_chat_id = saved_chats[0]["id"] if saved_chats else None
-        self._restore_core_memory(self.current_chat_id)
         
         self.thread = None
         self.worker = None
