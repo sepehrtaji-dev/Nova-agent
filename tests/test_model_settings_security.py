@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from config.model_settings import load_settings, save_settings
+from config.model_settings import load_settings, remote_ready, save_settings
 
 
 class ModelSettingsSecretTests(unittest.TestCase):
@@ -44,6 +44,20 @@ class ModelSettingsSecretTests(unittest.TestCase):
                 self.assertEqual(
                     restored_profiles[0]["api_key"], "profile-secret-value"
                 )
+
+    def test_remote_ready_uses_the_selected_saved_profile_credentials(self):
+        settings = {
+            "provider": "remote",
+            "api_model": "",
+            "api_key": "",
+            "active_remote_model_id": "profile-1",
+            "remote_models": json.dumps([{
+                "id": "profile-1",
+                "model": "claude-sonnet-5-5",
+                "api_key": "profile-secret",
+            }]),
+        }
+        self.assertTrue(remote_ready(settings))
 
     def test_legacy_plaintext_keys_are_migrated_out_of_settings_json(self):
         with tempfile.TemporaryDirectory() as directory:
