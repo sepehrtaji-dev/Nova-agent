@@ -160,6 +160,29 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
             {"query": "Nova"},
         )
 
+    def test_plain_generation_uses_responses_api_and_model_reasoning_effort(self):
+        response = {
+            "status": "completed",
+            "output_text": "Ordinary answer.",
+            "output": [],
+        }
+        with mock.patch(
+            "model.openai_responses.urllib.request.urlopen",
+            return_value=FakeResponse(response),
+        ) as urlopen:
+            answer = self.brain.generate(
+                "Say hello.",
+                system_prompt="Nova system",
+                options={"reasoning_effort": "high", "temperature": 0.1},
+            )
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertTrue(request.full_url.endswith("/responses"))
+        self.assertEqual(answer, "Ordinary answer.")
+        self.assertEqual(payload["reasoning"], {"effort": "high"})
+        self.assertNotIn("temperature", payload)
+        self.assertFalse(payload["store"])
+
     def test_extracts_final_text_from_responses_message_items(self):
         response = {
             "status": "completed",
