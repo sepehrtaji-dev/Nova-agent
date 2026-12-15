@@ -61,14 +61,28 @@ def make_registry(captured, write_ok=True):
     return reg
 
 
-def run_loop(brain, reg):
+def run_loop(brain, reg, request=REQUEST):
     statuses = []
     loop = ToolCallingLoop(brain, reg, Verifier(), {"web_search", "write_file", "read_file"},
                            status=statuses.append)
-    return loop.run(REQUEST, system_prompt="s"), statuses
+    return loop.run(request, system_prompt="s"), statuses
 
 
 class FinishTheJobTests(unittest.TestCase):
+    def test_plain_text_query_is_not_accepted_as_completed_web_search(self):
+        request = "Please search for the latest Qwen coding model."
+        brain = ScriptedBrain([
+            {"content": "Search query: latest Qwen coding model", "tool_calls": []},
+            {"content": "", "tool_calls": [call("web_search", query="latest Qwen coding model")]},
+            {"content": "I searched and found current results.", "tool_calls": []},
+        ])
+        answer, statuses = run_loop(brain, make_registry({}), request=request)
+        self.assertEqual(answer, "I searched and found current results.")
+        self.assertEqual(len(brain.seen), 3)
+        self.assertIn("web_search", brain.seen[1][1])
+        self.assertIn("MODEL_ANSWER_RESET", statuses)
+        self.assertTrue(any(message.get("role") == "tool" for message in brain.seen[2][0]))
+
     def test_search_then_announcement_is_not_accepted_and_the_file_gets_written(self):
         captured = {}
         brain = ScriptedBrain([
