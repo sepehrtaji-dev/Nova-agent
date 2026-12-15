@@ -60,6 +60,21 @@ class IntentPolicyTests(unittest.TestCase):
         self.assertTrue(should_use_tools("What is the latest Python release?"))
         self.assertTrue(should_use_tools("Search the web for recent Qwen releases"))
 
+    def test_persian_search_and_desktop_actions_enter_tool_loop(self):
+        for message in (
+            "توی اینترنت سرچ کن",
+            "برنامه را روی دسکتاپ باز کن",
+            "فایل پروژه را بررسی کن",
+            "این کد را اجرا کن و تست کن",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(should_use_tools(message))
+
+    def test_persian_vague_build_interest_still_requires_clarification(self):
+        message = "حوصلم سر رفته، بیا یه چیز کوچیک بسازیم"
+        self.assertTrue(requires_clarification_before_action(message))
+        self.assertFalse(should_use_tools(message))
+
     def test_explanation_questions_stay_conversational_unless_project_resource_is_named(self):
         self.assertFalse(should_use_tools("How do I write a Python function?"))
         self.assertTrue(should_use_tools("What does README.md do?"))
