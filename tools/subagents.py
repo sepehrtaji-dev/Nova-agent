@@ -112,9 +112,26 @@ class SubagentTool:
             )
             if cancel_event is not None and cancel_event.is_set():
                 return json.dumps({"status": "cancelled", "error": "The parent request was stopped."})
+            result_text = str(result or "")[:20000]
+            child_state = getattr(child, "execution_state", None)
+            run_state = (
+                child_state.get("last_run_state")
+                if isinstance(child_state, dict) else None
+            )
+            if isinstance(run_state, dict):
+                completed = bool(run_state.get("completed")) and run_state.get("status") == "completed"
+                completion_basis = "child_run_state"
+            else:
+                # A child that answered conversationally without entering a
+                # tool task has completed an answer-only subtask.
+                completed = bool(result_text.strip())
+                completion_basis = "answer_only"
             return json.dumps({
-                "status": "completed",
-                "result": str(result or "")[:20000],
+                "status": "completed" if completed else "needs_attention",
+                "completed": completed,
+                "completion_basis": completion_basis,
+                "run_state": run_state if isinstance(run_state, dict) else None,
+                "result": result_text,
             }, ensure_ascii=False)
         except GenerationCancelled:
             return json.dumps({"status": "cancelled", "error": "The parent request was stopped."})
