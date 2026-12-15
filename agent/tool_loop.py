@@ -378,7 +378,7 @@ class ToolCallingLoop:
         output = result
         if len(output) > self.MAX_RESULT_CHARS:
             output = output[:self.MAX_RESULT_CHARS] + "\n[Tool output truncated by Nova to keep the model context bounded.]"
-        return {
+        result_payload = {
             "ok": True,
             "tool": name,
             "verified": confirmed,
@@ -387,6 +387,14 @@ class ToolCallingLoop:
             "verification_evidence": str(evidence)[:1000],
             "output": output,
         }
+        # Preserve the effective search query in the structured tool result.
+        # This gives the model and audit trail an explicit link between the
+        # user's research goal and the result, without echoing arbitrary args.
+        if name == "web_search" and isinstance(prepared, dict):
+            query = prepared.get("query")
+            if isinstance(query, str) and query.strip():
+                result_payload["query"] = query.strip()[:500]
+        return result_payload
 
     def _budget_tokens(self):
         window = self.context_window_tokens
