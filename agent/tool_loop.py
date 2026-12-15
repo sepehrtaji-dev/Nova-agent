@@ -202,6 +202,7 @@ class ToolCallingLoop:
         self._thought_seen = False
         self._goals = []
         self._unavailable = set()
+        self._unverified_calls = []
         self.last_run_state = {"status": "idle", "completed": False}
         self.context_window_tokens = context_window_tokens
 
@@ -620,7 +621,24 @@ class ToolCallingLoop:
         failed, active = self._failed_plan_steps(), self._active_plan_steps()
         missing = list(unmet_goals(self._goals) if missing is None else missing)
         failures = list(round_failures or [])
-        complete = not missing and not failed and not active and not failures and not self._unavailable
+        unverified_tools = sorted({
+            str(item.get("tool") or "")
+            for item in self._unverified_calls
+            if isinstance(item, dict) and item.get("tool")
+        })
+        complete = (
+            not missing and not failed and not active and not failures
+            and not self._unavailable and not unverified_tools
+        )
+        final_answer = str(answer or "")
+        if unverified_tools:
+            note = (
+                "Verification note: " + ", ".join(unverified_tools[:6])
+                + " ran, but Nova could not independently verify their results. "
+                "Treat those actions as unconfirmed."
+            )
+            if note not in final_answer:
+                final_answer = (final_answer.rstrip() + "\\n\\n" + note).strip()
         self.last_run_state = {
             "goal": str(goal or "")[:1000],
             "status": "completed" if complete else "needs_attention",
@@ -628,11 +646,11 @@ class ToolCallingLoop:
             "failed_steps": [str(x.get("description", "")) for x in failed],
             "unfinished_steps": [str(x.get("description", "")) for x in active],
             "unavailable_tools": sorted(self._unavailable),
-            "answer": str(answer or "")[:2000],
+            "unverified_tools": unverified_tools,
+            "answer": final_answer[:2000],
         }
-        self.last_run_state["answer"] = str(answer or "")[:2000]
         self._status("TASK_RUN_STATE:" + json.dumps(self.last_run_state, ensure_ascii=False))
-        return str(answer or "")
+        return final_answer
 
     def _unfinished_work(self, round_failures):
         """Describe work that is provably not done yet, or return ''."""
@@ -645,6 +663,19 @@ class ToolCallingLoop:
         missing = unmet_goals(self._goals)
         if missing:
             parts.append("The request is not complete: " + describe_unmet(missing) + ".")
+        if self._unverified_calls:
+            tools = sorted({
+                str(item.get("tool") or "")
+                for item in self._unverified_calls
+                if isinstance(item, dict) and item.get("tool")
+            })
+            if tools:
+                parts.append(
+                    "These tools ran but their results could not be independently verified: "
+                    + ", ".join(tools[:6])
+                    + ". Verify the effects with an independent read/check when possible; "
+                    "otherwise disclose the uncertainty."
+                )
         remaining = self._active_plan_steps()
         if remaining:
             listing = "; ".join(
@@ -719,6 +750,7 @@ class ToolCallingLoop:
         tool_failures = {}
         empty_turn_recoveries = 0
         self._unavailable = set()
+        self._unverified_calls = []
         self._plan_steps = []
         self._thought_seen = False
         self.last_run_state = {"goal": str(user_message or "")[:1000], "status": "running", "completed": False}
@@ -984,6 +1016,17 @@ class ToolCallingLoop:
                 if name == "update_plan" and result.get("ok"):
                     self._record_plan(result.get("output"))
                 failed_call = not result.get("ok") or result.get("verification") == "failed"
+                if (
+                    not failed_call
+                    and not repeat_block
+                    and not parse_error
+                    and result.get("verification") == "unverifiable"
+                    and name != "update_plan"
+                ):
+                    self._unverified_calls.append({
+                        "tool": name,
+                        "message": str(result.get("verification_message") or "")[:240],
+                    })
                 if not repeat_block and not parse_error:
                     tool_counts[name] = tool_counts.get(name, 0) + 1
                 if failed_call and not repeat_block and not parse_error:
