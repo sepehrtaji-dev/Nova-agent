@@ -623,7 +623,7 @@ class ToolCallingLoop:
         failures = list(round_failures or [])
         unverified_tools = sorted({
             str(item.get("tool") or "")
-            for item in self._unverified_calls
+            for item in getattr(self, "_unverified_calls", [])
             if isinstance(item, dict) and item.get("tool")
         })
         complete = (
@@ -663,10 +663,11 @@ class ToolCallingLoop:
         missing = unmet_goals(self._goals)
         if missing:
             parts.append("The request is not complete: " + describe_unmet(missing) + ".")
-        if self._unverified_calls:
+        unverified_calls = getattr(self, "_unverified_calls", [])
+        if unverified_calls:
             tools = sorted({
                 str(item.get("tool") or "")
-                for item in self._unverified_calls
+                for item in unverified_calls
                 if isinstance(item, dict) and item.get("tool")
             })
             if tools:
