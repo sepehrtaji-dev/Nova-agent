@@ -22,6 +22,26 @@ class FakeResponse:
         return json.dumps(self.payload).encode("utf-8")
 
 
+class FakeStreamResponse:
+    def __init__(self, events):
+        self.lines = iter(
+            [(b"data: " + json.dumps(event).encode("utf-8") + b"\\n") for event in events]
+            + [b"data: [DONE]\\n"]
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def readline(self):
+        return next(self.lines, b"")
+
+    def close(self):
+        return None
+
+
 class OpenAIResponsesBrainTests(unittest.TestCase):
     def setUp(self):
         self.brain = OpenAIResponsesBrain(
@@ -182,6 +202,40 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
         self.assertEqual(payload["reasoning"], {"effort": "high"})
         self.assertNotIn("temperature", payload)
         self.assertFalse(payload["store"])
+
+    def test_streams_responses_text_and_returns_native_tool_calls(self):
+        response = {
+            "id": "resp_stream",
+            "status": "completed",
+            "output_text": "Searching now.",
+            "output": [{
+                "type": "function_call",
+                "id": "fc_stream",
+                "call_id": "call_stream",
+                "name": "web_search",
+                "arguments": "{\\"query\\":\\"Nova agent\\"}",
+            }],
+        }
+        events = [
+            {"type": "response.output_text.delta", "delta": "Searching "},
+            {"type": "response.output_text.delta", "delta": "now."},
+            {"type": "response.completed", "response": response},
+        ]
+        streamed = []
+        with mock.patch(
+            "model.openai_responses.urllib.request.urlopen",
+            return_value=FakeStreamResponse(events),
+        ) as urlopen:
+            result = self.brain.generate_tool_turn_stream(
+                messages=[{"role": "user", "content": "Search Nova."}],
+                tools=[],
+                on_token=streamed.append,
+            )
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertTrue(payload["stream"])
+        self.assertEqual(streamed, ["Searching ", "now."])
+        self.assertEqual(result["content"], "Searching now.")
+        self.assertEqual(result["tool_calls"][0]["id"], "call_stream")
 
     def test_extracts_final_text_from_responses_message_items(self):
         response = {
