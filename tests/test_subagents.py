@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from tools.subagents import SubagentTool
+from agent.verifier import Verifier
 
 
 class FakeBrain:
@@ -37,6 +38,19 @@ class FakeCore:
     def ask(self, prompt):
         self.prompt = prompt
         return "child result"
+
+
+class NeedsAttentionCore(FakeCore):
+    def __init__(self):
+        super().__init__()
+        self.execution_state = {
+            "last_run_state": {
+                "goal": "Inspect the repository",
+                "status": "needs_attention",
+                "completed": False,
+                "answer": "The child could not verify the requested changes.",
+            }
+        }
 
 
 class FailingCore(FakeCore):
@@ -88,6 +102,39 @@ class SubagentToolTests(unittest.TestCase):
         self.assertNotIn("spawn_subagent", FakeCore.latest.tools.tools)
         self.assertEqual(FakeCore.latest.brain.effort, "high")
         self.assertIn("Inspect the API design.", FakeCore.latest.prompt)
+
+    def test_child_needs_attention_is_not_reported_as_completed(self):
+        tool = SubagentTool()
+        prepared = tool.prepare_input(
+            {"task": "Inspect the repository."},
+            {
+                "parent_access": {"pc": True},
+                "approval_callback": lambda _task, caps: {
+                    "approved": True, "capabilities": caps,
+                },
+            },
+        )
+        with mock.patch("agent.core.NovaCore", NeedsAttentionCore):
+            result = json.loads(tool.run(json.dumps(prepared)))
+
+        self.assertEqual(result["status"], "needs_attention")
+        self.assertFalse(result["completed"])
+        self.assertEqual(result["run_state"]["status"], "needs_attention")
+
+    def test_verifier_rejects_subagent_result_without_completion(self):
+        verifier = Verifier(type("Tools", (), {"tools": {}})())
+        result = verifier.verify(
+            "spawn_subagent",
+            {},
+            json.dumps({
+                "status": "needs_attention",
+                "completed": False,
+                "result": "Partial answer",
+                "run_state": {"status": "needs_attention"},
+            }),
+        )
+        self.assertEqual(result.status, "failed")
+        self.assertFalse(result.confirmed())
 
     def test_missing_approval_callback_denies_delegation_by_default(self):
         tool = SubagentTool()
