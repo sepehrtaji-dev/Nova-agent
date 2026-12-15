@@ -25,8 +25,8 @@ class FakeResponse:
 class FakeStreamResponse:
     def __init__(self, events):
         self.lines = iter(
-            [(b"data: " + json.dumps(event).encode("utf-8") + b"\\n") for event in events]
-            + [b"data: [DONE]\\n"]
+            [(b"data: " + json.dumps(event).encode("utf-8") + b"\n") for event in events]
+            + [b"data: [DONE]\n"]
         )
 
     def __enter__(self):
@@ -213,7 +213,7 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
                 "id": "fc_stream",
                 "call_id": "call_stream",
                 "name": "web_search",
-                "arguments": "{\\"query\\":\\"Nova agent\\"}",
+                "arguments": json.dumps({"query": "Nova agent"}),
             }],
         }
         events = [
