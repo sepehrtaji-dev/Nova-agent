@@ -26,6 +26,26 @@ class GoalTests(unittest.TestCase):
         msg = "please search web about best local ai models and write me a readme file about research result"
         self.assertEqual(self.keys(msg), ["research", "file"])
 
+    def test_natural_web_search_phrasings_create_a_research_goal(self):
+        for request in (
+            "Search for the latest Qwen coding model",
+            "Please search about local AI coding models",
+            "Look up current Ollama tool-calling support",
+            "Research the latest model releases",
+            "Find sources about Qwen2.5-Coder",
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(self.keys(request), ["research"])
+
+    def test_repository_search_does_not_create_a_web_research_goal(self):
+        for request in (
+            "Search this repository for the tool loop",
+            "Search for the function in this project",
+            "Find sources in this codebase",
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(self.keys(request), [])
+
     def test_lookalikes_do_not_demand_a_file(self):
         self.assertEqual(self.keys("write a python function that reads a file"), [])
         self.assertEqual(self.keys("write me a poem about the sea"), [])
