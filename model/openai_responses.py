@@ -215,6 +215,101 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
             "provider_content": data.get("output", []),
         }
 
+    def generate(self, prompt, system_prompt=None, json_mode=False, options=None):
+        """Generate ordinary text through Responses too, not Chat Completions."""
+        if not self.is_configured():
+            raise RemoteBrainError(
+                "Remote provider is not fully configured. " + self.configuration_help()
+            )
+        options = options if isinstance(options, dict) else {}
+        payload = {
+            "model": self.model,
+            "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
+            "input": str(prompt or ""),
+            "max_output_tokens": int(options.get("max_tokens", options.get("num_predict", 4096))),
+            "store": False,
+        }
+        effort = options.get("reasoning_effort") or options.get("effort")
+        if effort:
+            payload["reasoning"] = {"effort": str(effort)}
+        if json_mode:
+            payload["text"] = {"format": {"type": "json_object"}}
+        request = urllib.request.Request(
+            f"{self.base_url}/responses",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "Accept": "application/json",
+                "User-Agent": "NovaAgent/2.4",
+            },
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout, context=ssl.create_default_context()
+            ) as response:
+                data = json.loads(response.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:500]
+            except Exception:
+                detail = ""
+            finally:
+                exc.close()
+            detail = _scrub(detail, self.api_key)
+            self.last_error = f"HTTP {exc.code}: {detail}"
+            hint = _rate_limit_hint(detail) if exc.code == 429 else "Check provider status and request configuration."
+            raise RemoteBrainError(
+                f"OpenAI Responses request returned HTTP {exc.code}. {hint}",
+                transient=exc.code in (408, 409, 429, 500, 502, 503, 504),
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self.last_error = _scrub(str(exc), self.api_key)
+            raise RemoteBrainError(
+                f"OpenAI Responses request failed: {self.last_error}", transient=True
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise RemoteBrainError("OpenAI Responses API returned invalid JSON.") from exc
+
+        if not isinstance(data, dict):
+            raise RemoteBrainError("OpenAI Responses API returned an unexpected response.")
+        if isinstance(data.get("error"), (dict, str)):
+            error = data["error"]
+            detail = error.get("message", "unknown error") if isinstance(error, dict) else error
+            raise RemoteBrainError("OpenAI Responses error: " + _scrub(str(detail), self.api_key))
+        output_text = data.get("output_text")
+        if isinstance(output_text, str):
+            return output_text.strip()
+        parts = []
+        for item in data.get("output", []) if isinstance(data.get("output"), list) else []:
+            if not isinstance(item, dict) or item.get("type") != "message":
+                continue
+            for block in item.get("content", []) or []:
+                if isinstance(block, dict) and block.get("type") in {"output_text", "text"}:
+                    value = block.get("text")
+                    if isinstance(value, str):
+                        parts.append(value)
+        return "".join(parts).strip()
+
+    def generate_stream(
+        self, prompt, on_token, system_prompt=None, json_mode=False, options=None,
+        on_thought_delta=None, cancel_event=None,
+    ):
+        """Responses-compatible text fallback; emits the completed response once."""
+        if cancel_event is not None and cancel_event.is_set():
+            from agent.cancellation import GenerationCancelled
+            raise GenerationCancelled("Generation stopped by user.")
+        result = self.generate(
+            prompt, system_prompt=system_prompt, json_mode=json_mode, options=options
+        )
+        if cancel_event is not None and cancel_event.is_set():
+            from agent.cancellation import GenerationCancelled
+            raise GenerationCancelled("Generation stopped by user.")
+        if callable(on_token) and result:
+            on_token(result)
+        return result
+
     def generate_tool_turn_stream(
         self, messages, tools, system_prompt=None, options=None,
         on_token=None, on_thought_delta=None, cancel_event=None,
