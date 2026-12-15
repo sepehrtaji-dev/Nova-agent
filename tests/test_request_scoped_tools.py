@@ -52,6 +52,14 @@ class RequestScopedToolTests(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertEqual(self.select(message), {"web_search", "web_fetch"})
+    def test_opening_an_installed_app_receives_only_desktop_tool(self):
+        self.assertEqual(self.select("Open Chrome"), {"desktop"})
+        self.assertEqual(self.select("Launch VS Code"), {"desktop"})
+
+    def test_opening_a_project_file_does_not_select_desktop_control(self):
+        selected = self.select("Open README.md")
+        self.assertNotIn("desktop", selected)
+        self.assertIn("read_file", selected)
     def test_persian_web_search_receives_web_tools(self):
         selected = self.select("توی اینترنت سرچ کن و نتیجه‌ها را خلاصه کن")
         self.assertEqual(selected, {"web_search", "web_fetch"})
