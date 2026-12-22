@@ -9,6 +9,8 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
+from ui.theme import ACCENT_BORDER, BORDER
+
 from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, MessageWidget, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, StreamingMessageWidget, TaskPlanWidget, ThinkingPanel, TypingIndicator
 
 
@@ -634,6 +636,41 @@ class VerificationBadgeTests(unittest.TestCase):
         texts = [label.text() for label in panel.findChildren(QLabel)]
         self.assertIn("◇ unverified", texts)
         panel.deleteLater()
+
+
+class ComposerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def make_window(self):
+        with (
+            mock.patch("App.load_nova_logo", return_value=QPixmap()),
+            mock.patch.object(NovaWindow, "_start_model_discovery"),
+            mock.patch("App.apply_to_environment"),
+        ):
+            return NovaWindow()
+
+    def test_composer_uses_system_radius_and_keyboard_hint(self):
+        window = self.make_window()
+        self.assertIn("border-radius: 8px", window.composer_box.styleSheet())
+        hints = [
+            label.text()
+            for label in window.findChildren(QLabel)
+            if "Shift+Enter" in label.text()
+        ]
+        self.assertTrue(hints)
+        window.close()
+        window.deleteLater()
+
+    def test_composer_focus_highlights_border_with_theme_accent(self):
+        window = self.make_window()
+        window._on_composer_focus(True)
+        self.assertIn(ACCENT_BORDER, window.composer_box.styleSheet())
+        window._on_composer_focus(False)
+        self.assertIn(f"1px solid {BORDER}", window.composer_box.styleSheet())
+        window.close()
+        window.deleteLater()
 
 
 if __name__ == "__main__":

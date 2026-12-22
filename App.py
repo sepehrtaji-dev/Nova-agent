@@ -1019,6 +1019,7 @@ class StreamingMessageWidget(QFrame):
 
 class ComposerEdit(QPlainTextEdit):
     submitted = Signal()
+    focus_changed = Signal(bool)
     MAX_HEIGHT = 200
 
     def __init__(self, parent=None):
@@ -1043,6 +1044,14 @@ class ComposerEdit(QPlainTextEdit):
             self.submitted.emit()
             return
         super().keyPressEvent(event)
+
+    def focusInEvent(self, event):
+        self.focus_changed.emit(True)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.focus_changed.emit(False)
+        super().focusOutEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2301,12 +2310,13 @@ class NovaWindow(QMainWindow):
 
         self.composer_box = QFrame()
         self.composer_box.setObjectName("composerBox")
-        self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 10px; }}")
+        self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 8px; }}")
         box_layout = QVBoxLayout(self.composer_box)
         box_layout.setContentsMargins(13, 9, 12, 9)
         box_layout.setSpacing(4)
 
         self.input = ComposerEdit()
+        self.input.focus_changed.connect(self._on_composer_focus)
         self.input.setPlaceholderText("Message Nova…")
         self.input.setStyleSheet(f"QPlainTextEdit {{ color: {TEXT}; font-size: 15px; background: transparent; border: none; padding: 5px 3px; selection-background-color: {ACCENT_SOFT}; }}")
         self.input.submitted.connect(self._send)
@@ -2393,6 +2403,10 @@ class NovaWindow(QMainWindow):
         controls.addWidget(self.send_button)
 
         box_layout.addLayout(controls)
+
+        hint = QLabel("Enter to send · Shift+Enter for a new line")
+        hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none; background: transparent;")
+        box_layout.addWidget(hint)
 
         # Tiny live activity chip above the input box: a pulsing dot plus the
         # current phase in human words ("Thinking…", "Searching the web…",
@@ -3440,6 +3454,12 @@ class NovaWindow(QMainWindow):
                 continue
             parts.append(f"[Attached File: {name} ({size_text}) | path: {path}]")
         return "\n\n".join(parts)
+
+    def _on_composer_focus(self, focused):
+        border = ACCENT_BORDER if focused else BORDER
+        self.composer_box.setStyleSheet(
+            f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {border}; border-radius: 8px; }}"
+        )
 
     def _send(self):
         if getattr(self, "_context_full", False):
