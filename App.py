@@ -2002,15 +2002,15 @@ class NovaWindow(QMainWindow):
         self.setMinimumSize(960, 640)
         self.resize(1240, 820)
         
-        self._build_ui()
-        self._apply_theme()
-        self._refresh_chat_history()
-        self._render_current_chat()
         self._installed_models = []
         self._model_discovery_error = ""
         self._model_discovery_done = False
         self._stick_to_bottom = True
         self._model_discovery_worker = None
+        self._build_ui()
+        self._apply_theme()
+        self._refresh_chat_history()
+        self._render_current_chat()
         self._remote_model_catalog = {}
         self._remote_model_discovery_worker = None
         self._start_model_discovery()
