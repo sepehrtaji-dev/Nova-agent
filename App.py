@@ -579,6 +579,8 @@ class ActivityTimelineWidget(QFrame):
                 "detail": detail,
                 "state": state,
                 "verification": str(event.get("verification") or ""),
+                "evidence": str(event.get("evidence") or "")[:400],
+                "diff": str(event.get("diff") or "")[:1200],
             }
             self._entries.append(entry)
             self._by_id[event_id] = entry
@@ -588,6 +590,8 @@ class ActivityTimelineWidget(QFrame):
                 "detail": detail or entry.get("detail", ""),
                 "state": state,
                 "verification": str(event.get("verification") or entry.get("verification") or ""),
+                "evidence": str(event.get("evidence") or entry.get("evidence") or "")[:400],
+                "diff": str(event.get("diff") or entry.get("diff") or "")[:1200],
             })
         # Keep the live trace bounded for very long agent sessions.
         while len(self._entries) > 16:
@@ -621,43 +625,106 @@ class ActivityTimelineWidget(QFrame):
             state = entry.get("state", "running")
             marker = "✓" if state == "completed" else "!" if state in {"failed", "error"} else "◌"
             color = SUCCESS if state == "completed" else ERROR if state in {"failed", "error"} else ACCENT
-            row = QWidget(self)
-            row.setAttribute(Qt.WA_TranslucentBackground, True)
-            row.setStyleSheet("background: transparent; border: none;")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(8)
-            icon = QLabel(marker)
-            icon.setFixedWidth(13)
-            icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-            icon.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: 800; border: none;")
-            row_layout.addWidget(icon)
-            text_column = QVBoxLayout()
-            text_column.setContentsMargins(0, 0, 0, 0)
-            text_column.setSpacing(1)
-            label = QLabel(entry.get("label", "Working"))
-            label.setTextFormat(Qt.PlainText)
-            label.setStyleSheet(f"color: {TEXT}; font-size: 11px; font-weight: 650; border: none;")
-            text_column.addWidget(label)
-            detail_text = entry.get("detail", "")
-            if detail_text:
-                detail = QLabel(detail_text)
-                detail.setTextFormat(Qt.PlainText)
-                detail.setWordWrap(True)
-                detail.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
-                text_column.addWidget(detail)
             verification = str(entry.get("verification") or "").casefold()
             if verification:
-                badge_text, badge_color = {
-                    "confirmed": ("✓ verified", SUCCESS),
-                    "failed": ("✗ failed", ERROR),
-                }.get(verification, ("◇ unverified", TEXT_MUTED))
-                badge = QLabel(badge_text)
-                badge.setStyleSheet(f"color: {badge_color}; font-size: 10px; font-weight: 650; border: none;")
-                text_column.addWidget(badge)
-            row_layout.addLayout(text_column, 1)
-            self._rows.addWidget(row)
+                self._rows.addWidget(self._build_verification_card(entry, marker, color, verification))
+            else:
+                self._rows.addWidget(self._build_plain_row(entry, marker, color))
         self.setVisible(bool(self._entries))
+
+    def _build_plain_row(self, entry, marker, color):
+        row = QWidget(self)
+        row.setAttribute(Qt.WA_TranslucentBackground, True)
+        row.setStyleSheet("background: transparent; border: none;")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        icon = QLabel(marker)
+        icon.setFixedWidth(13)
+        icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        icon.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: 800; border: none;")
+        row_layout.addWidget(icon)
+        text_column = QVBoxLayout()
+        text_column.setContentsMargins(0, 0, 0, 0)
+        text_column.setSpacing(1)
+        label = QLabel(entry.get("label", "Working"))
+        label.setTextFormat(Qt.PlainText)
+        label.setStyleSheet(f"color: {TEXT}; font-size: 11px; font-weight: 650; border: none;")
+        text_column.addWidget(label)
+        detail_text = entry.get("detail", "")
+        if detail_text:
+            detail = QLabel(detail_text)
+            detail.setTextFormat(Qt.PlainText)
+            detail.setWordWrap(True)
+            detail.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
+            text_column.addWidget(detail)
+        row_layout.addLayout(text_column, 1)
+        return row
+
+    def _build_verification_card(self, entry, marker, color, verification):
+        card = QFrame(self)
+        card.setStyleSheet(
+            f"QFrame {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 8px; }}"
+        )
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setSpacing(4)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        icon = QLabel(marker)
+        icon.setFixedWidth(13)
+        icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        icon.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: 800; border: none;")
+        header.addWidget(icon)
+        label = QLabel(entry.get("label", "Working"))
+        label.setTextFormat(Qt.PlainText)
+        label.setStyleSheet(f"color: {TEXT}; font-size: 11px; font-weight: 650; border: none;")
+        header.addWidget(label)
+        header.addStretch()
+        badge_text, badge_color = {
+            "confirmed": ("✓ verified", SUCCESS),
+            "failed": ("✗ failed", ERROR),
+        }.get(verification, ("◇ unverified", TEXT_MUTED))
+        badge = QLabel(badge_text)
+        badge.setStyleSheet(f"color: {badge_color}; font-size: 10px; font-weight: 650; border: none;")
+        header.addWidget(badge)
+        outer.addLayout(header)
+        detail_text = entry.get("detail", "")
+        if detail_text:
+            detail = QLabel(detail_text)
+            detail.setTextFormat(Qt.PlainText)
+            detail.setWordWrap(True)
+            detail.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
+            outer.addWidget(detail)
+        evidence = str(entry.get("evidence") or "")
+        if evidence:
+            evidence_label = QLabel(evidence)
+            evidence_label.setTextFormat(Qt.PlainText)
+            evidence_label.setWordWrap(True)
+            evidence_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
+            outer.addWidget(evidence_label)
+        diff_text = str(entry.get("diff") or "")
+        if diff_text:
+            diff_box = QVBoxLayout()
+            diff_box.setContentsMargins(0, 2, 0, 0)
+            diff_box.setSpacing(1)
+            for line in diff_text.splitlines():
+                if not line.strip():
+                    continue
+                line_label = QLabel(line)
+                line_label.setTextFormat(Qt.PlainText)
+                if line.startswith("-"):
+                    line_color = ERROR
+                elif line.startswith("+"):
+                    line_color = SUCCESS
+                else:
+                    line_color = TEXT_MUTED
+                line_label.setStyleSheet(
+                    f"color: {line_color}; font-size: 10px; font-family: monospace; border: none;"
+                )
+                diff_box.addWidget(line_label)
+            outer.addLayout(diff_box)
+        return card
 
 
 class ModelDiscoveryWorker(QThread):

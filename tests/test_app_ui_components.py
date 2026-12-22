@@ -3,7 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QLabel, QTabBar, QTabWidget, QToolButton
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QTabBar, QTabWidget, QToolButton
 from PySide6.QtGui import QPixmap
 from PySide6.QtGui import QTextOption
 from unittest import mock
@@ -671,6 +671,29 @@ class ComposerTests(unittest.TestCase):
         self.assertIn(f"1px solid {BORDER}", window.composer_box.styleSheet())
         window.close()
         window.deleteLater()
+
+    def test_verification_card_shows_evidence_and_diff(self):
+        panel = ActivityTimelineWidget()
+        panel.add_event({
+            "id": "t3",
+            "kind": "tool",
+            "label": "Edit file",
+            "state": "completed",
+            "verification": "confirmed",
+            "evidence": "File confirmed on disk: note.txt",
+            "diff": "- print('old')\n+ print('new')",
+        })
+        texts = [label.text() for label in panel.findChildren(QLabel)]
+        self.assertIn("✓ verified", texts)
+        self.assertIn("File confirmed on disk: note.txt", texts)
+        self.assertIn("- print('old')", texts)
+        self.assertIn("+ print('new')", texts)
+        cards = [
+            frame for frame in panel.findChildren(QFrame)
+            if "border-radius: 8px" in frame.styleSheet()
+        ]
+        self.assertTrue(cards)
+        panel.deleteLater()
 
 
 if __name__ == "__main__":

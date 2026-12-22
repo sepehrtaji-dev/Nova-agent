@@ -214,7 +214,8 @@ def activity_detail(name, arguments=None):
     return ""
 
 
-def format_activity_event(name, state, call_id, arguments=None, verification=None):
+def format_activity_event(name, state, call_id, arguments=None, verification=None,
+                          evidence=None, diff=None):
     """Serialize a tool lifecycle event without exposing raw arguments or secrets."""
     payload = {
         "kind": "tool",
@@ -228,6 +229,10 @@ def format_activity_event(name, state, call_id, arguments=None, verification=Non
         payload["detail"] = detail
     if verification:
         payload["verification"] = str(verification)[:40]
+    if evidence:
+        payload["evidence"] = str(evidence)[:400]
+    if diff:
+        payload["diff"] = str(diff)[:1200]
     return ACTIVITY_EVENT_PREFIX + json.dumps(payload, ensure_ascii=False)
 
 

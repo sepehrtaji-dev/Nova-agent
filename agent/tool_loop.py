@@ -132,6 +132,17 @@ def _as_tool_call(raw, round_index, call_index):
     }, name, arguments, parse_error
 
 
+def _edit_diff(arguments):
+    """Short old→new snippet for edit_file verification cards, if available."""
+    if not isinstance(arguments, dict):
+        return ""
+    old_text = str(arguments.get("old") or "")
+    new_text = str(arguments.get("new") or "")
+    if not old_text and not new_text:
+        return ""
+    return f"- {old_text[:200]}\n+ {new_text[:200]}"
+
+
 class ToolCallingLoop:
     """Provider-neutral agentic loop over an OpenAI/Ollama-style tool interface."""
 
@@ -376,8 +387,11 @@ class ToolCallingLoop:
 
         self._status(f"{'Confirmed' if confirmed else 'Executed; verification ' + str(status)}: {name}")
         activity_state = "failed" if str(status).casefold() == "failed" else "completed"
+        evidence = getattr(verification, "message", "") if verification else ""
         self._status(format_activity_event(
             name, activity_state, activity_id, prepared, verification=status,
+            evidence=evidence,
+            diff=_edit_diff(prepared) if name == "edit_file" else "",
         ))
         output = result
         if len(output) > self.MAX_RESULT_CHARS:
