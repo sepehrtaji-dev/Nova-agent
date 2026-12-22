@@ -146,7 +146,7 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
                             content_parts.append(value)
         output_text = data.get("output_text")
         content = output_text if isinstance(output_text, str) else "".join(content_parts)
-        summary_text = "\\n".join(summary_parts).strip()
+        summary_text = "\n".join(summary_parts).strip()
         return {
             "content": content,
             # Only the provider's explicit summary channel is user-visible;
@@ -247,28 +247,49 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
             response_data["output_text"] = "".join(text_parts)
         return response_data
 
-    def generate_tool_turn(self, messages, tools, system_prompt=None, options=None):
-        if not self.is_configured():
-            raise RemoteBrainError(
-                "Remote provider is not fully configured. " + self.configuration_help()
-            )
-        options = options if isinstance(options, dict) else {}
+    @staticmethod
+    def _max_output_tokens(options):
+        value = options.get("max_tokens") or options.get("num_predict") or 4096
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 4096
+
+    @staticmethod
+    def _apply_reasoning_options(payload, options):
+        effort = options.get("reasoning_effort") or options.get("effort")
+        if effort:
+            payload["reasoning"] = {"effort": str(effort)}
+        if options.get("show_reasoning"):
+            payload.setdefault("reasoning", {})["summary"] = "auto"
+
+    def _text_payload(self, prompt, system_prompt, json_mode, options):
+        payload = {
+            "model": self.model,
+            "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
+            "input": str(prompt or ""),
+            "max_output_tokens": self._max_output_tokens(options),
+            "store": False,
+        }
+        self._apply_reasoning_options(payload, options)
+        if json_mode:
+            payload["text"] = {"format": {"type": "json_object"}}
+        return payload
+
+    def _tool_payload(self, messages, tools, system_prompt, options):
         payload = {
             "model": self.model,
             "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
             "input": self._responses_input(messages),
             "tools": self._responses_tools(tools),
             "tool_choice": "auto",
-            "max_output_tokens": int(options.get("max_tokens", 4096)),
-            # Do not persist Responses objects by default; Nova owns its own
-            # conversation transcript and only needs the returned items.
+            "max_output_tokens": self._max_output_tokens(options),
             "store": False,
         }
-        effort = options.get("reasoning_effort") or options.get("effort")
-        if effort:
-            payload["reasoning"] = {"effort": str(effort)}
-        if options.get("show_reasoning"):
-            payload.setdefault("reasoning", {})["summary"] = "auto"
+        self._apply_reasoning_options(payload, options)
+        return payload
+
+    def _post(self, payload):
         request = urllib.request.Request(
             f"{self.base_url}/responses",
             data=json.dumps(payload).encode("utf-8"),
@@ -313,74 +334,24 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
             error = data["error"]
             detail = error.get("message", "unknown error") if isinstance(error, dict) else error
             raise RemoteBrainError("OpenAI Responses error: " + _scrub(str(detail), self.api_key))
+        return data
 
-        return self._normalize_tool_response(data)
-
-    def generate(self, prompt, system_prompt=None, json_mode=False, options=None):
-        """Generate ordinary text through Responses too, not Chat Completions."""
+    def _require_configured(self):
         if not self.is_configured():
             raise RemoteBrainError(
                 "Remote provider is not fully configured. " + self.configuration_help()
             )
-        options = options if isinstance(options, dict) else {}
-        payload = {
-            "model": self.model,
-            "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
-            "input": str(prompt or ""),
-            "max_output_tokens": int(options.get("max_tokens", options.get("num_predict", 4096))),
-            "store": False,
-        }
-        effort = options.get("reasoning_effort") or options.get("effort")
-        if effort:
-            payload["reasoning"] = {"effort": str(effort)}
-        if options.get("show_reasoning"):
-            payload.setdefault("reasoning", {})["summary"] = "auto"
-        if json_mode:
-            payload["text"] = {"format": {"type": "json_object"}}
-        request = urllib.request.Request(
-            f"{self.base_url}/responses",
-            data=json.dumps(payload).encode("utf-8"),
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-                "Accept": "application/json",
-                "User-Agent": "NovaAgent/2.4",
-            },
-        )
-        try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout, context=ssl.create_default_context()
-            ) as response:
-                data = json.loads(response.read().decode("utf-8", "replace"))
-        except urllib.error.HTTPError as exc:
-            try:
-                detail = exc.read().decode("utf-8", "replace")[:500]
-            except Exception:
-                detail = ""
-            finally:
-                exc.close()
-            detail = _scrub(detail, self.api_key)
-            self.last_error = f"HTTP {exc.code}: {detail}"
-            hint = _rate_limit_hint(detail) if exc.code == 429 else "Check provider status and request configuration."
-            raise RemoteBrainError(
-                f"OpenAI Responses request returned HTTP {exc.code}. {hint}",
-                transient=exc.code in (408, 409, 429, 500, 502, 503, 504),
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            self.last_error = _scrub(str(exc), self.api_key)
-            raise RemoteBrainError(
-                f"OpenAI Responses request failed: {self.last_error}", transient=True
-            ) from exc
-        except json.JSONDecodeError as exc:
-            raise RemoteBrainError("OpenAI Responses API returned invalid JSON.") from exc
 
-        if not isinstance(data, dict):
-            raise RemoteBrainError("OpenAI Responses API returned an unexpected response.")
-        if isinstance(data.get("error"), (dict, str)):
-            error = data["error"]
-            detail = error.get("message", "unknown error") if isinstance(error, dict) else error
-            raise RemoteBrainError("OpenAI Responses error: " + _scrub(str(detail), self.api_key))
+    def generate_tool_turn(self, messages, tools, system_prompt=None, options=None):
+        self._require_configured()
+        options = options if isinstance(options, dict) else {}
+        data = self._post(self._tool_payload(messages, tools, system_prompt, options))
+        return self._normalize_tool_response(data)
+
+    def generate(self, prompt, system_prompt=None, json_mode=False, options=None):
+        self._require_configured()
+        options = options if isinstance(options, dict) else {}
+        data = self._post(self._text_payload(prompt, system_prompt, json_mode, options))
         output_text = data.get("output_text")
         if isinstance(output_text, str):
             return output_text.strip()
@@ -399,26 +370,9 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         self, prompt, on_token, system_prompt=None, json_mode=False, options=None,
         on_thought_delta=None, cancel_event=None,
     ):
-        """Stream Responses text deltas while honoring cooperative cancellation."""
-        if not self.is_configured():
-            raise RemoteBrainError(
-                "Remote provider is not fully configured. " + self.configuration_help()
-            )
+        self._require_configured()
         options = options if isinstance(options, dict) else {}
-        payload = {
-            "model": self.model,
-            "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
-            "input": str(prompt or ""),
-            "max_output_tokens": int(options.get("max_tokens", options.get("num_predict", 4096))),
-            "store": False,
-        }
-        effort = options.get("reasoning_effort") or options.get("effort")
-        if effort:
-            payload["reasoning"] = {"effort": str(effort)}
-        if options.get("show_reasoning"):
-            payload.setdefault("reasoning", {})["summary"] = "auto"
-        if json_mode:
-            payload["text"] = {"format": {"type": "json_object"}}
+        payload = self._text_payload(prompt, system_prompt, json_mode, options)
         response = self._stream_response(
             payload,
             on_token=on_token,
@@ -431,26 +385,9 @@ class OpenAIResponsesBrain(OpenAICompatibleBrain):
         self, messages, tools, system_prompt=None, options=None,
         on_token=None, on_thought_delta=None, cancel_event=None,
     ):
-        """Stream text while preserving native function calls and reasoning items."""
-        if not self.is_configured():
-            raise RemoteBrainError(
-                "Remote provider is not fully configured. " + self.configuration_help()
-            )
+        self._require_configured()
         options = options if isinstance(options, dict) else {}
-        payload = {
-            "model": self.model,
-            "instructions": str(system_prompt or _DEFAULT_SYSTEM_PROMPT),
-            "input": self._responses_input(messages),
-            "tools": self._responses_tools(tools),
-            "tool_choice": "auto",
-            "max_output_tokens": int(options.get("max_tokens", 4096)),
-            "store": False,
-        }
-        effort = options.get("reasoning_effort") or options.get("effort")
-        if effort:
-            payload["reasoning"] = {"effort": str(effort)}
-        if options.get("show_reasoning"):
-            payload.setdefault("reasoning", {})["summary"] = "auto"
+        payload = self._tool_payload(messages, tools, system_prompt, options)
         response = self._stream_response(
             payload,
             on_token=on_token,

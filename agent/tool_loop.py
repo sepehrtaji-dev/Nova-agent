@@ -9,6 +9,7 @@ import copy
 import json
 import re
 import inspect
+import os
 
 from agent.activity import (
     THINKING_ACTIVITY, format_activity, format_activity_event, format_phase_event,
@@ -205,6 +206,7 @@ class ToolCallingLoop:
         self._unverified_calls = []
         self.last_run_state = {"status": "idle", "completed": False}
         self.context_window_tokens = context_window_tokens
+        self._activity_seq = 0
 
     def _check_cancelled(self):
         raise_if_cancelled(self.cancel_event)
@@ -313,7 +315,8 @@ class ToolCallingLoop:
         # ("Searching the web…", "Reading the file…") instead of raw tool
         # names flickering past.
         self._check_cancelled()
-        activity_id = str(call_id or f"{name}-{id(arguments)}")
+        self._activity_seq += 1
+        activity_id = str(call_id or f"{name}-{self._activity_seq}")
         self._status(format_activity(name))
         self._status(format_activity_event(name, "running", activity_id, prepared))
         try:
@@ -470,6 +473,18 @@ class ToolCallingLoop:
             "status": self._status,
         }
 
+    def _output_path_exists(self, path):
+        metadata = getattr(self.tools, "tools", {}) or {}
+        entry = metadata.get("write_file", {}) if isinstance(metadata, dict) else {}
+        handler = entry.get("function") if isinstance(entry, dict) else None
+        resolver = getattr(getattr(handler, "__self__", None), "_resolve_path", None)
+        if not callable(resolver):
+            return False
+        try:
+            return os.path.exists(resolver(path, "projects"))
+        except (OSError, ValueError):
+            return False
+
     def _finish_file_goal(self, user_message, messages):
         """Last resort: write the requested file ourselves.
 
@@ -490,6 +505,10 @@ class ToolCallingLoop:
             # The request may mention an input file (for example, a script
             # that reads config.json). Never turn that mention into a write
             # target or silently fall back to README.md/notes.md.
+            return ""
+        if path.casefold().endswith((".pdf", ".doc", ".docx")):
+            return ""
+        if self._output_path_exists(path):
             return ""
         self._status("Writing the requested file...")
         result = self._execute_call("write_file", {"path": path}, self._call_context(user_message, messages))
@@ -567,56 +586,6 @@ class ToolCallingLoop:
         if self._plan_steps:
             self._status("TASK_PLAN:" + json.dumps({"steps": self._plan_steps}, ensure_ascii=False))
 
-    @staticmethod
-    def _tool_step_keywords(name, arguments=None):
-        tool_name = str(name)
-        if tool_name == "terminal":
-            payload = arguments if isinstance(arguments, dict) else {}
-            command = str(payload.get("command") or payload.get("cmd") or "")
-            # A terminal call is not evidence that tests ran merely because it
-            # succeeded. Only recognize explicit test-runner invocations.
-            test_command = re.search(
-                r"\bpytest\b|\btox\b|\bnox\b|\bctest\b|"
-                r"\bpython(?:[0-9.]*)?\s+-m\s+unittest\b|"
-                r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|"
-                r"\bcargo\s+test\b|\bgo\s+test\b|"
-                r"\buv\s+run\s+pytest\b",
-                command,
-                flags=re.IGNORECASE,
-            )
-            return ("test", "tests", "pytest", "unittest", "test suite") if test_command else ()
-        return {
-            "web_search": ("search", "research", "browse", "look up", "investigate"),
-            "web_fetch": ("fetch", "open", "read", "inspect", "visit", "load"),
-            "read_file": ("read", "inspect", "open", "load", "check"),
-            "write_file": ("write", "create", "save", "generate", "document", "readme", "export"),
-            "edit_file": ("edit", "modify", "update", "fix", "implement", "change", "refactor"),
-            "git": ("commit", "push", "branch", "git", "merge", "pull"),
-            "github": ("github", "repository", "pull request", "issue", "commit", "push"),
-        }.get(tool_name, (tool_name.replace("_", " "),))
-
-    @staticmethod
-    def _plan_description_matches(description, phrases):
-        normalized = " ".join(str(description or "").casefold().split())
-        return any(
-            re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", normalized)
-            for phrase in phrases
-        )
-
-    def _advance_plan_after_tool(self, name, result, arguments=None):
-        if name == "update_plan" or not self._plan_steps:
-            return
-        if not isinstance(result, dict) or not result.get("ok") or result.get("verification") != "confirmed":
-            return
-        phrases = self._tool_step_keywords(name, arguments)
-        if not phrases:
-            return
-        for step in self._active_plan_steps():
-            if self._plan_description_matches(step.get("description"), phrases):
-                step["status"] = "completed"
-                self._publish_plan()
-                return
-
     def _store_run_state(self, goal, answer, missing=None, round_failures=None):
         failed, active = self._failed_plan_steps(), self._active_plan_steps()
         missing = list(unmet_goals(self._goals) if missing is None else missing)
@@ -638,7 +607,7 @@ class ToolCallingLoop:
                 "Treat those actions as unconfirmed."
             )
             if note not in final_answer:
-                final_answer = (final_answer.rstrip() + "\\n\\n" + note).strip()
+                final_answer = (final_answer.rstrip() + "\n\n" + note).strip()
         self.last_run_state = {
             "goal": str(goal or "")[:1000],
             "status": "completed" if complete else "needs_attention",
@@ -698,7 +667,11 @@ class ToolCallingLoop:
                 "tools_executed": 0,
             }
             self._status("Clarification required — waiting for a concrete goal")
-            return "What kind of small project would you like to build? I can suggest a few ideas, then start once you choose one."
+            asked = str(user_message or "").strip()[:200]
+            return (
+                "I want to make sure I build the right thing before using any tools. "
+                f'You said: "{asked}". What specifically should I build?'
+            )
 
         definitions = self._definitions()
         if not definitions:
@@ -1050,7 +1023,6 @@ class ToolCallingLoop:
                     # unverifiable call must not silently satisfy the user's goal.
                     if result.get("verification") == "confirmed":
                         record_goal_result(self._goals, name)
-                    self._advance_plan_after_tool(name, result, arguments=arguments)
                 if call_number == len(parsed_calls) - 1:
                     reminder = self._reminder(user_message)
                     if reminder:

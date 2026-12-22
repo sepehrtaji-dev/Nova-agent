@@ -45,6 +45,44 @@ class TestVerifier(unittest.TestCase):
 
             self.assertTrue(verification.confirmed())
 
+    def test_read_file_verifies_exactly_50000_character_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "exact.txt")
+            content = "a" * 50000
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(content)
+
+            verification = self.verifier.verify(
+                "read_file", {"path": path, "location": "system"}, content,
+            )
+            self.assertEqual(verification.status, "confirmed")
+
+    def test_read_file_verifies_truncated_large_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "large.txt")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("b" * 50001)
+            result = "b" * 50000 + "\n\n[Truncated: showing first 50,000 characters]"
+
+            verification = self.verifier.verify(
+                "read_file", {"path": path, "location": "system"}, result,
+            )
+            self.assertEqual(verification.status, "confirmed")
+
+    def test_write_file_verifier_accepts_updated_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "note.txt")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("expected")
+            result = f"FILE_UPDATED\nLocation: {path}\nBytes: 8"
+
+            verification = self.verifier.verify(
+                "write_file",
+                {"path": path, "location": "system", "content": "expected"},
+                result,
+            )
+            self.assertEqual(verification.status, "confirmed")
+
     def test_edit_file_cannot_confirm_missing_target(self):
         result = (
             "FILE_EDITED\n"

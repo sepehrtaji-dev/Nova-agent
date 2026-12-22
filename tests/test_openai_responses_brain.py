@@ -290,5 +290,26 @@ class OpenAIResponsesBrainTests(unittest.TestCase):
         self.assertEqual(result["tool_calls"], [])
 
 
+class ResponsesOptionTests(unittest.TestCase):
+    def test_max_output_tokens_unifies_options_and_tolerates_none(self):
+        from model.openai_responses import OpenAIResponsesBrain
+        resolve = OpenAIResponsesBrain._max_output_tokens
+        self.assertEqual(resolve({}), 4096)
+        self.assertEqual(resolve({"max_tokens": None}), 4096)
+        self.assertEqual(resolve({"num_predict": 123}), 123)
+        self.assertEqual(resolve({"max_tokens": 256, "num_predict": 123}), 256)
+        self.assertEqual(resolve({"max_tokens": "not-a-number"}), 4096)
+
+    def test_reasoning_summaries_join_with_real_newlines(self):
+        from model.openai_responses import OpenAIResponsesBrain
+        data = {"output": [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "first"}]},
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "second"}]},
+        ]}
+        result = OpenAIResponsesBrain._normalize_tool_response(data)
+        self.assertEqual(result["thinking"], "first\nsecond")
+        self.assertNotIn("\\n", result["thinking"])
+
+
 if __name__ == "__main__":
     unittest.main()

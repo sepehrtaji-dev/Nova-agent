@@ -2383,8 +2383,8 @@ class NovaWindow(QMainWindow):
         self.model_selector.setText(f"◈  {model}  ·  {provider}   /   {current_effort}  ▾")
         provider_name = "Remote API" if remote else "Local Ollama"
         self.model_selector.setToolTip(
-            f"Provider: {provider_name}\\nModel: {model}\\n"
-            f"Effort: {current_effort}\\n\\n{summarise_backend(self._settings)}"
+            f"Provider: {provider_name}\nModel: {model}\n"
+            f"Effort: {current_effort}\n\n{summarise_backend(self._settings)}"
         )
 
     def _apply_effort(self, name):
@@ -3402,14 +3402,14 @@ class NovaWindow(QMainWindow):
 
     def _on_subagent_approval_requested(self, worker, request_id, task, capabilities):
         """Show an explicit, default-deny approval dialog for child-agent access."""
-        capability_lines = "\\n".join(
+        capability_lines = "\n".join(
             f"• {name}" for name in sorted(set(capabilities or []))
         ) or "• No capabilities (the child will be unable to use tools)"
         message = (
-            "Nova wants to start a separate child agent for this task:\\n\\n"
-            f"{str(task or '')[:1200]}\\n\\n"
-            "If approved, the child receives only these capabilities:\\n"
-            f"{capability_lines}\\n\\n"
+            "Nova wants to start a separate child agent for this task:\n\n"
+            f"{str(task or '')[:1200]}\n\n"
+            "If approved, the child receives only these capabilities:\n"
+            f"{capability_lines}\n\n"
             "Approve this delegation?"
         )
         choice = QMessageBox.question(

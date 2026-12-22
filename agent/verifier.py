@@ -172,7 +172,7 @@ class Verifier:
         """Verify a write against the actual filesystem state and requested content."""
         path = str(tool_input.get("path", "")).strip()
         expected = tool_input.get("content")
-        if "FILE_CREATED" not in tool_result:
+        if "FILE_CREATED" not in tool_result and "FILE_UPDATED" not in tool_result:
             return VerificationResult(
                 status="failed",
                 evidence=tool_result[:300],
@@ -192,7 +192,7 @@ class Verifier:
                 message="write_file succeeded but reported no concrete path.",
             )
 
-        # BUG 1+2: Validate the reported path matches the requested path
+        # Validate the reported path matches the requested path
         requested_path = self._resolve_path_for_verification(tool_input)
         if requested_path is None:
             return VerificationResult(
@@ -214,7 +214,7 @@ class Verifier:
                 message=f"File does not exist on disk: {actual_path}",
             )
 
-        # BUG 23+28: Wrap getsize in try/except for TOCTOU protection
+        # Guard getsize against the file disappearing after the write
         try:
             size = os.path.getsize(actual_path)
         except Exception as exc:
@@ -244,7 +244,7 @@ class Verifier:
                     evidence=f"Expected {len(expected)} chars, found {len(actual)} chars.",
                     message=f"Written file content does not match the requested content: {actual_path}",
                 )
-        # BUG 19: Check expected is None separately
+        # Check expected is None separately
         elif expected is None and size == 0:
             return VerificationResult(
                 status="failed",
@@ -381,10 +381,10 @@ class Verifier:
         try:
             try:
                 with open(actual_path, "r", encoding="utf-8") as handle:
-                    expected_content = handle.read(50000)
+                    expected_content = handle.read(50001)
             except UnicodeDecodeError:
                 with open(actual_path, "r", encoding="latin-1") as handle:
-                    expected_content = handle.read(50000)
+                    expected_content = handle.read(50001)
         except (OSError, UnicodeError) as exc:
             return VerificationResult(
                 status="unverifiable",
@@ -392,8 +392,11 @@ class Verifier:
                 message="read_file result could not be independently checked.",
             )
 
-        if len(expected_content) >= 50000:
-            expected_content += "\n\n[Truncated: showing first 50,000 characters]"
+        if len(expected_content) > 50000:
+            expected_content = (
+                expected_content[:50000]
+                + "\n\n[Truncated: showing first 50,000 characters]"
+            )
 
         if tool_result != expected_content:
             return VerificationResult(
@@ -563,7 +566,7 @@ class Verifier:
                 message=f"Terminal command failed with exit code {exit_code}.",
             )
 
-        # BUG 10: Make STDOUT parsing more robust
+        # Make STDOUT parsing more robust
         stdout = ""
         capture = False
         for line in tool_result.splitlines():
@@ -666,7 +669,7 @@ class Verifier:
                     evidence=tool_result[:300],
                     message=f"✓ git commit confirmed with hash."
                 )
-            # BUG 4: No commit hash found — return unverifiable
+            # No commit hash found — return unverifiable
             return VerificationResult(
                 status="unverifiable",
                 evidence=tool_result[:300],
@@ -674,7 +677,7 @@ class Verifier:
             )
 
         if action in {"push", "push_with_token"}:
-            # BUG 5: Parse output for rejection indicators
+            # Parse output for rejection indicators
             rejection_indicators = ["rejected", "failed", "error", "could not resolve"]
             if any(indicator in tool_result.lower() for indicator in rejection_indicators):
                 return VerificationResult(
@@ -695,7 +698,7 @@ class Verifier:
                     if line.startswith("Repository created:"):
                         url_line = line
                         break
-                # BUG 6: Validate URL matches https://github.com/ pattern
+                # Validate URL matches https://github.com/ pattern
                 if "https://github.com/" in url_line:
                     return VerificationResult(
                         status="confirmed",
@@ -774,7 +777,7 @@ class Verifier:
                 message="edit_file reported success but the target file could not be confirmed on disk.",
             )
 
-        # BUG 20: Handle non-string old_value gracefully
+        # Handle non-string old_value gracefully
         old_value = tool_input.get("old")
         if old_value is not None and not isinstance(old_value, str):
             old_value = str(old_value)
@@ -811,7 +814,7 @@ class Verifier:
                 message="edit_file reported success but the replacement text is missing.",
             )
 
-        # BUG 24+28: Wrap getsize in try/except for TOCTOU protection
+        # Guard getsize against the file disappearing after the write
         try:
             size = os.path.getsize(actual_path)
         except Exception as exc:
@@ -906,7 +909,7 @@ class Verifier:
                 message=f"Generated image was not found on disk: {saved_path}",
             )
 
-        # BUG 25+28: Wrap getsize in try/except for TOCTOU protection
+        # Guard getsize against the file disappearing after the write
         try:
             size = os.path.getsize(saved_path)
         except Exception as exc:
@@ -952,7 +955,7 @@ class Verifier:
             )
 
         # If a screenshot was saved, confirm it exists on disk
-        # BUG 17: Check "Screenshot saved:" BEFORE "Screenshot:" since "Screenshot saved:" also starts with "Screenshot:"
+        # Check "Screenshot saved:" BEFORE "Screenshot:" since "Screenshot saved:" also starts with "Screenshot:"
         screenshot_path = None
         for line in tool_result.splitlines():
             if line.startswith("Screenshot saved:"):
@@ -964,7 +967,7 @@ class Verifier:
 
         if screenshot_path:
             if os.path.isfile(screenshot_path):
-                # BUG 26+28: Wrap getsize in try/except for TOCTOU protection
+                # Guard getsize against the file disappearing after the write
                 try:
                     size = os.path.getsize(screenshot_path)
                 except Exception as exc:
@@ -985,7 +988,7 @@ class Verifier:
                     message=f"desktop {action} reported success but screenshot missing."
                 )
 
-        # BUG 7: For non-screenshot actions, check that some output was produced
+        # For non-screenshot actions, check that some output was produced
         if not tool_result.strip():
             return VerificationResult(
                 status="unverifiable",

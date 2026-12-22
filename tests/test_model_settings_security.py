@@ -110,5 +110,46 @@ class ModelSettingsSecretTests(unittest.TestCase):
                 self.assertTrue((Path(directory) / "secrets.dat").exists())
 
 
+class SecretMergeTests(unittest.TestCase):
+    def test_partial_save_preserves_existing_api_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            with patch.dict(os.environ, {"NOVA_SETTINGS_FILE": str(path)}):
+                ok, _ = save_settings({"provider": "remote", "api_key": "keep-me"})
+                self.assertTrue(ok)
+                ok, _ = save_settings({"provider": "local"})
+                self.assertTrue(ok)
+                restored = load_settings()
+                self.assertEqual(restored["api_key"], "keep-me")
+
+    def test_partial_save_preserves_existing_profile_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            profiles = [{"id": "p1", "model": "m", "api_key": "profile-key"}]
+            with patch.dict(os.environ, {"NOVA_SETTINGS_FILE": str(path)}):
+                ok, _ = save_settings({"remote_models": json.dumps(profiles)})
+                self.assertTrue(ok)
+                ok, _ = save_settings(
+                    {"remote_models": json.dumps([{"id": "p1", "model": "m"}])}
+                )
+                self.assertTrue(ok)
+                restored = load_settings()
+                restored_profiles = json.loads(restored["remote_models"])
+                self.assertEqual(restored_profiles[0]["api_key"], "profile-key")
+
+
+class EffortPassthroughTests(unittest.TestCase):
+    def test_native_effort_levels_survive_apply_to_environment(self):
+        for effort in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "off"):
+            with patch.dict(os.environ, {}, clear=False):
+                applied = apply_to_environment({"provider": "local", "effort": effort})
+                self.assertEqual(applied["NOVA_EFFORT"], effort, effort)
+
+    def test_unknown_effort_falls_back_to_medium(self):
+        with patch.dict(os.environ, {}, clear=False):
+            applied = apply_to_environment({"provider": "local", "effort": "ludicrous"})
+            self.assertEqual(applied["NOVA_EFFORT"], "medium")
+
+
 if __name__ == "__main__":
     unittest.main()

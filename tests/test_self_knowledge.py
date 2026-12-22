@@ -62,8 +62,10 @@ class GroundingTests(unittest.TestCase):
 
         self.assertIn(NOVA_NAME, text)
         self.assertIn(NOVA_DEVELOPER, text)
-        self.assertNotIn("version", text.casefold())
-        self.assertNotIn("2.3", text)
+        version = (
+            Path(__file__).resolve().parents[1] / "version.txt"
+        ).read_text(encoding="utf-8").strip()
+        self.assertNotIn(version, text)
 
     def test_grounding_names_the_model_actually_serving(self):
         text = self.knowledge.grounding(self.core)

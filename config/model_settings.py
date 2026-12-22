@@ -11,10 +11,13 @@ platform supports it. It is never written to logs and never displayed in full.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import stat
 import tempfile
 from pathlib import Path
+
+from model.capabilities import EFFORT_ORDER
 
 SETTINGS_ENV = "NOVA_SETTINGS_FILE"
 
@@ -99,17 +102,22 @@ def _unprotect_secret_bytes(data: bytes) -> bytes:
 
 
 def _read_secret_store(path=None) -> dict:
+    secret_file = _secret_path(path)
     try:
-        raw = _secret_path(path).read_bytes()
+        raw = secret_file.read_bytes()
+    except OSError:
+        return {"api_key": "", "remote_profiles": {}}
+    try:
         value = json.loads(_unprotect_secret_bytes(raw).decode("utf-8"))
         if not isinstance(value, dict):
-            return {}
+            raise ValueError("secret store is not a JSON object")
         profiles = value.get("remote_profiles")
         return {
             "api_key": str(value.get("api_key") or ""),
             "remote_profiles": profiles if isinstance(profiles, dict) else {},
         }
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (ValueError, TypeError, OSError) as exc:
+        logging.warning("Could not read the protected secret store %s: %s", secret_file, exc)
         return {"api_key": "", "remote_profiles": {}}
 
 
@@ -192,11 +200,12 @@ def load_settings() -> dict:
             legacy_profile_keys[profile_id] = profile_key
             migrated = True
 
-    if legacy_api_key:
+    if legacy_api_key and not secrets.get("api_key"):
         secrets["api_key"] = legacy_api_key
     if legacy_profile_keys:
         profile_secrets = dict(secrets.get("remote_profiles") or {})
-        profile_secrets.update(legacy_profile_keys)
+        for profile_id, profile_key in legacy_profile_keys.items():
+            profile_secrets.setdefault(profile_id, profile_key)
         secrets["remote_profiles"] = profile_secrets
     if migrated:
         try:
@@ -206,13 +215,9 @@ def load_settings() -> dict:
             sanitized["remote_models"] = json.dumps(profiles, ensure_ascii=False)
             _write_settings_file(path, sanitized)
         except OSError:
-            # Keep the application usable if an existing settings directory
-            # becomes read-only. The legacy file remains untouched until the
-            # user can save credentials successfully from Settings.
-            secrets["api_key"] = legacy_api_key or secrets.get("api_key", "")
-            profile_secrets = dict(secrets.get("remote_profiles") or {})
-            profile_secrets.update(legacy_profile_keys)
-            secrets["remote_profiles"] = profile_secrets
+            # Keep the application usable if the settings directory becomes
+            # read-only; the legacy plaintext file remains untouched.
+            pass
 
     values["api_key"] = str(secrets.get("api_key") or "")
     profile_secrets = secrets.get("remote_profiles") or {}
@@ -239,14 +244,21 @@ def save_settings(settings: dict) -> tuple[bool, str]:
     path = settings_path()
     try:
         profiles = _parse_remote_profiles(merged.get("remote_models", "[]"))
+        existing = _read_secret_store(path)
+        existing_profiles = existing.get("remote_profiles") or {}
         profile_secrets = {}
         for profile in profiles:
             profile_id = str(profile.get("id") or "").strip()
+            if not profile_id:
+                continue
             profile_key = str(profile.pop("api_key", "") or "")
-            if profile_id and profile_key:
+            if profile_key:
                 profile_secrets[profile_id] = profile_key
+            elif profile_id in existing_profiles:
+                profile_secrets[profile_id] = existing_profiles[profile_id]
+        api_key = str(merged.pop("api_key", "") or "") or str(existing.get("api_key") or "")
         secrets = {
-            "api_key": str(merged.pop("api_key", "") or ""),
+            "api_key": api_key,
             "remote_profiles": profile_secrets,
         }
         _write_secret_store(secrets, path)
@@ -284,7 +296,7 @@ def apply_to_environment(settings: dict) -> dict:
         provider = "local"
     applied = {"NOVA_PROVIDER": provider}
     effort = str(settings.get("effort", "medium")).strip().lower()
-    if effort not in {"off", "low", "medium", "high", "max", "novacode"}:
+    if effort not in set(EFFORT_ORDER) | {"off", "novacode"}:
         effort = "medium"
     applied["NOVA_EFFORT"] = effort
     try:

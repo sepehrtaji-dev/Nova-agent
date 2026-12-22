@@ -129,7 +129,8 @@ class ToolCallingLoopTests(unittest.TestCase):
             system_prompt="Nova test",
         )
 
-        self.assertIn("What kind of small project", answer)
+        self.assertIn("i am bored and i want to build something small", answer)
+        self.assertIn("What specifically should I build?", answer)
         self.assertEqual(brain.calls, [])
         self.assertEqual(loop.last_run_state["status"], "clarification_required")
         self.assertEqual(loop.last_run_state["tools_executed"], 0)

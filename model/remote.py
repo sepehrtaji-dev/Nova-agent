@@ -33,6 +33,16 @@ def _iter_stream_lines(response, cancel_event, timeout):
 
     events = queue.Queue(maxsize=256)
     finished = object()
+    stopped = threading.Event()
+
+    def publish(item):
+        while not stopped.is_set():
+            try:
+                events.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def read_lines():
         try:
@@ -40,32 +50,36 @@ def _iter_stream_lines(response, cancel_event, timeout):
                 line = response.readline()
                 if not line:
                     break
-                events.put((True, line))
+                if not publish((True, line)):
+                    return
         except BaseException as exc:
-            events.put((False, exc))
+            publish((False, exc))
         finally:
-            events.put((True, finished))
+            publish((True, finished))
 
     reader = threading.Thread(
         target=read_lines, name="nova-sse-reader", daemon=True
     )
     reader.start()
-    while True:
-        if cancel_event is not None and cancel_event.is_set():
+    try:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise GenerationCancelled("Generation stopped by user.")
             try:
-                response.close()
-            except Exception:
-                pass
-            raise GenerationCancelled("Generation stopped by user.")
+                ok, value = events.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if value is finished:
+                break
+            if not ok:
+                raise value
+            yield value
+    finally:
+        stopped.set()
         try:
-            ok, value = events.get(timeout=0.1)
-        except queue.Empty:
-            continue
-        if value is finished:
-            break
-        if not ok:
-            raise value
-        yield value
+            response.close()
+        except Exception:
+            pass
 
 
 _DEFAULT_SYSTEM_PROMPT = (

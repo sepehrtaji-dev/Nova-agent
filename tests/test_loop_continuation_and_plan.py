@@ -248,92 +248,35 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(tools.exists("update_plan"))
 
 
-class AutomaticPlanProgressTests(unittest.TestCase):
-    def test_verified_tool_result_ticks_matching_step(self):
-        from agent.tool_loop import ToolCallingLoop
-        events = []
-        loop = ToolCallingLoop.__new__(ToolCallingLoop)
-        loop._plan_steps = [
-            {"description": "Run the test suite", "status": "pending"},
-            {"description": "Write the README", "status": "pending"},
-        ]
-        loop.status = events.append
-        loop._advance_plan_after_tool(
-            "terminal", {"ok": True, "verification": "confirmed"},
-            arguments={"command": "python -m pytest -q"},
-        )
-        self.assertEqual(loop._plan_steps[0]["status"], "completed")
-        self.assertEqual(loop._plan_steps[1]["status"], "pending")
-        self.assertTrue(events[-1].startswith("TASK_PLAN:"))
+class ManualPlanProgressTests(unittest.TestCase):
+    """Plan steps change only through the model's update_plan tool.
 
-    def test_plan_matching_uses_word_boundaries(self):
+    Tool results must never mark checklist items completed on their own:
+    keyword-matching a tool name against a step description produced false
+    completions, so the automatic advance hook is gone.
+    """
+
+    def test_no_automatic_step_completion_hook_remains(self):
+        from agent.tool_loop import ToolCallingLoop
+        self.assertFalse(hasattr(ToolCallingLoop, "_advance_plan_after_tool"))
+
+    def test_record_plan_publishes_model_authored_steps(self):
         from agent.tool_loop import ToolCallingLoop
         loop = ToolCallingLoop.__new__(ToolCallingLoop)
-        loop._plan_steps = [
-            {"description": "Update the thread implementation", "status": "pending"},
-            {"description": "Update the digital configuration", "status": "pending"},
-            {"description": "Read the configuration file", "status": "pending"},
-            {"description": "Review the git history", "status": "pending"},
-        ]
-        loop.status = lambda _message: None
-
-        loop._advance_plan_after_tool(
-            "read_file", {"ok": True, "verification": "confirmed"}
-        )
-        self.assertEqual(
-            [step["status"] for step in loop._plan_steps],
-            ["pending", "pending", "completed", "pending"],
-        )
-        loop._advance_plan_after_tool(
-            "git", {"ok": True, "verification": "confirmed"}
-        )
-        self.assertEqual(loop._plan_steps[1]["status"], "pending")
-        self.assertEqual(loop._plan_steps[3]["status"], "completed")
-
-    def test_successful_terminal_command_does_not_tick_test_plan_without_test_runner(self):
-        from agent.tool_loop import ToolCallingLoop
-        loop = ToolCallingLoop.__new__(ToolCallingLoop)
-        loop._plan_steps = [
-            {"description": "Run tests", "status": "pending"},
-            {"description": "Inspect terminal output", "status": "pending"},
-        ]
-        loop.status = lambda _message: None
-
-        loop._advance_plan_after_tool(
-            "terminal", {"ok": True, "verification": "confirmed"},
-            arguments={"command": "git status --short"},
-        )
-        self.assertEqual(
-            [step["status"] for step in loop._plan_steps],
-            ["pending", "pending"],
-        )
-
-    def test_verified_test_runner_ticks_test_plan(self):
-        from agent.tool_loop import ToolCallingLoop
-        loop = ToolCallingLoop.__new__(ToolCallingLoop)
-        loop._plan_steps = [{"description": "Run tests", "status": "pending"}]
-        loop.status = lambda _message: None
-
-        loop._advance_plan_after_tool(
-            "terminal", {"ok": True, "verification": "confirmed"},
-            arguments={"command": "python -m pytest -q"},
-        )
-        self.assertEqual(loop._plan_steps[0]["status"], "completed")
+        loop._plan_steps = []
+        published = []
+        loop.status = published.append
+        loop._record_plan(json.dumps({"steps": [
+            {"description": "Write the README", "status": "in_progress"}
+        ]}))
+        self.assertEqual(loop._plan_steps[0]["status"], "in_progress")
+        self.assertTrue(published[-1].startswith("TASK_PLAN:"))
 
     def test_plan_normalization_preserves_more_than_twenty_steps(self):
         source = [f"Step {index}" for index in range(25)]
         steps = normalize_plan(source)
         self.assertEqual(len(steps), 25)
         self.assertEqual(steps[-1]["description"], "Step 24")
-
-    def test_unverified_or_failed_result_never_ticks_a_step(self):
-        from agent.tool_loop import ToolCallingLoop
-        loop = ToolCallingLoop.__new__(ToolCallingLoop)
-        loop._plan_steps = [{"description": "Write the README", "status": "pending"}]
-        loop.status = lambda _message: None
-        loop._advance_plan_after_tool("write_file", {"ok": True, "verification": "unverifiable"})
-        loop._advance_plan_after_tool("write_file", {"ok": False, "verification": "failed"})
-        self.assertEqual(loop._plan_steps[0]["status"], "pending")
 
     def test_run_state_reports_only_verified_complete_plans_as_done(self):
         from agent.tool_loop import ToolCallingLoop

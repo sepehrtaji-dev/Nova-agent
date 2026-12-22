@@ -11,7 +11,6 @@ import json
 _DONE = {"completed", "complete", "done", "verified"}
 _FAILED = {"failed", "error"}
 _RUNNING = {"in_progress", "in progress", "running", "active"}
-_VALID = _DONE | _FAILED | _RUNNING | {"pending"}
 MAX_TEXT = 300
 
 

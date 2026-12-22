@@ -557,12 +557,14 @@ class FileSystemTool:
                 return "File content must be a string."
 
             full_path = self._resolve_path(path, location)
+            existed = os.path.exists(full_path)
 
             self._atomic_write_text(full_path, content)
             size = os.path.getsize(full_path)
+            marker = "FILE_UPDATED" if existed else "FILE_CREATED"
 
             return (
-                f"FILE_CREATED\n"
+                f"{marker}\n"
                 f"Location: {full_path}\n"
                 f"Bytes: {size:,}"
             )
