@@ -1278,6 +1278,40 @@ class ThinkingPanel(QFrame):
         return bool(self._finished)
 
 
+class TypingIndicator(QFrame):
+    """Animated three-dot indicator shown while Nova is thinking."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("typingIndicator")
+        self.setStyleSheet("QFrame#typingIndicator { background: transparent; border: none; }")
+        self._phase = 0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(38, 4, 0, 10)
+        row.setSpacing(5)
+        self._dots = []
+        for _ in range(3):
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color: {TEXT_MUTED}; border: none; background: transparent;")
+            row.addWidget(dot)
+            self._dots.append(dot)
+        row.addStretch()
+        self._timer = QTimer(self)
+        self._timer.setInterval(180)
+        self._timer.timeout.connect(self._advance)
+        self._timer.start()
+        self._advance()
+
+    def _advance(self):
+        self._phase = (self._phase + 1) % len(self._dots)
+        for index, dot in enumerate(self._dots):
+            color = ACCENT if index == self._phase else TEXT_MUTED
+            dot.setStyleSheet(f"color: {color}; border: none; background: transparent;")
+
+    def stop(self):
+        self._timer.stop()
+
+
 class MessageWidget(QFrame):
     def __init__(self, role, text, attachments=None, font_size=16, parent=None,
                  incremental=False, on_block=None):
@@ -1976,6 +2010,8 @@ class NovaWindow(QMainWindow):
         self.thread = None
         self.worker = None
         self._active_workers = set()
+        self._entrance_animations = set()
+        self._typing_indicator = None
         self.busy = False
         self._context_full = False
         self.thinking_panel = None
@@ -2861,6 +2897,7 @@ class NovaWindow(QMainWindow):
         self.chat_container_layout.addWidget(widget)
         if stretch:
             self.chat_container_layout.addItem(stretch)
+        self._animate_entrance(widget)
         self._scroll_chat_to_bottom(force=True)
 
     def _clear_activity_panel(self):
@@ -2920,6 +2957,41 @@ class NovaWindow(QMainWindow):
             self.chat_container_layout.removeWidget(self.streaming_message)
             self.streaming_message.deleteLater()
             self.streaming_message = None
+
+    def _animate_entrance(self, widget):
+        """Fade a newly added chat widget in gently."""
+        effect = QGraphicsOpacityEffect(widget)
+        effect.setOpacity(0.0)
+        widget.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(180)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.OutCubic)
+        animation.finished.connect(lambda target=widget: target.setGraphicsEffect(None))
+        self._entrance_animations.add(animation)
+        animation.finished.connect(lambda anim=animation: self._entrance_animations.discard(anim))
+        animation.start()
+
+    def _insert_typing_indicator(self):
+        self._discard_typing_indicator()
+        indicator = TypingIndicator()
+        stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
+        self.chat_container_layout.addWidget(indicator)
+        if stretch:
+            self.chat_container_layout.addItem(stretch)
+        self._typing_indicator = indicator
+        self._animate_entrance(indicator)
+        self._scroll_chat_to_bottom()
+        return indicator
+
+    def _discard_typing_indicator(self):
+        indicator = getattr(self, "_typing_indicator", None)
+        if indicator is not None:
+            indicator.stop()
+            self.chat_container_layout.removeWidget(indicator)
+            indicator.deleteLater()
+            self._typing_indicator = None
 
     def _on_chat_user_scrolled(self):
         bar = self.chat_scroll.verticalScrollBar()
@@ -3378,6 +3450,7 @@ class NovaWindow(QMainWindow):
         self._answer_started = False
         self._clear_activity_panel()
         self._insert_activity_panel().add_phase("Thinking", event_id="model-start")
+        self._insert_typing_indicator()
         self._set_activity("Thinking")
 
         self._apply_effort(self._effort)
@@ -3510,6 +3583,7 @@ class NovaWindow(QMainWindow):
         if message.startswith("MODEL_ANSWER_DELTA:"):
             if not self._answer_started:
                 self._answer_started = True
+                self._discard_typing_indicator()
                 if self.activity_panel is not None:
                     self.activity_panel.add_phase("Writing response", event_id="writing-response")
                 # If the reasoning card already finished (the approach-preview
@@ -3645,6 +3719,7 @@ class NovaWindow(QMainWindow):
         QTimer.singleShot(0, lambda: self._finalize_response(response))
 
     def _finalize_response(self, response):
+        self._discard_typing_indicator()
         self._discard_streaming_message()
         self._separate_thinking_panel_from_reply()
         font_size = int(self._settings.get("assistant_font_size", "19") or 19)
@@ -3656,6 +3731,7 @@ class NovaWindow(QMainWindow):
         self.chat_container_layout.addWidget(widget)
         if stretch:
             self.chat_container_layout.addItem(stretch)
+        self._animate_entrance(widget)
         self.chat_store.add_message(self.current_chat_id, "assistant", response)
         self._persist_core_memory()
         self._refresh_chat_history()
@@ -3685,6 +3761,7 @@ class NovaWindow(QMainWindow):
         self._finish_request()
 
     def _on_worker_thread_finished(self):
+        self._discard_typing_indicator()
         worker = self.sender()
         self._active_workers.discard(worker)
         if self.worker is worker:
@@ -3692,6 +3769,7 @@ class NovaWindow(QMainWindow):
             self.thread = None
 
     def _finish_request(self):
+        self._discard_typing_indicator()
         if self.activity_panel is not None:
             self.activity_panel.finish("completed")
         self.busy = False

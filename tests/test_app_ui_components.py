@@ -9,7 +9,7 @@ from PySide6.QtGui import QTextOption
 from unittest import mock
 import json
 
-from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, MessageWidget, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, StreamingMessageWidget, TaskPlanWidget, ThinkingPanel
+from App import ActivityTimelineWidget, AgentWorker, CodeBlock, EffortSelector, EffortSlider, MarkdownLabel, MessageWidget, ModelSettingsDialog, NovaWindow, RemoteModelDiscoveryWorker, StreamingMessageWidget, TaskPlanWidget, ThinkingPanel, TypingIndicator
 
 
 class AppUIComponentTests(unittest.TestCase):
@@ -545,6 +545,63 @@ class AppUIComponentTests(unittest.TestCase):
             window._close_model_settings()
             self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Workspace")
             window.close(); window.deleteLater()
+
+
+class AnimationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def make_window(self):
+        return NovaWindow()
+
+    def test_typing_indicator_animates_dots(self):
+        indicator = TypingIndicator()
+        self.assertEqual(len(indicator._dots), 3)
+        self.assertTrue(indicator._timer.isActive())
+        first_phase = indicator._phase
+        indicator._advance()
+        self.assertNotEqual(indicator._phase, first_phase)
+        indicator.stop()
+        self.assertFalse(indicator._timer.isActive())
+        indicator.deleteLater()
+
+    def test_typing_indicator_insert_and_discard_in_window(self):
+        with (
+            mock.patch("App.load_nova_logo", return_value=QPixmap()),
+            mock.patch.object(NovaWindow, "_start_model_discovery"),
+            mock.patch("App.apply_to_environment"),
+        ):
+            window = self.make_window()
+            indicator = window._insert_typing_indicator()
+            self.assertIs(window._typing_indicator, indicator)
+            self.assertIsInstance(indicator, TypingIndicator)
+            self.assertTrue(indicator._timer.isActive())
+            window._discard_typing_indicator()
+            self.assertIsNone(window._typing_indicator)
+            self.assertFalse(indicator._timer.isActive())
+            window.close()
+            window.deleteLater()
+
+    def test_animate_entrance_applies_opacity_effect(self):
+        with (
+            mock.patch("App.load_nova_logo", return_value=QPixmap()),
+            mock.patch.object(NovaWindow, "_start_model_discovery"),
+            mock.patch("App.apply_to_environment"),
+        ):
+            window = self.make_window()
+            widget = MessageWidget("nova", "Hello")
+            window.chat_container_layout.addWidget(widget)
+            window._animate_entrance(widget)
+            effect = widget.graphicsEffect()
+            self.assertIsNotNone(effect)
+            self.assertEqual(effect.opacity(), 0.0)
+            self.assertEqual(len(window._entrance_animations), 1)
+            for animation in list(window._entrance_animations):
+                animation.stop()
+            widget.setGraphicsEffect(None)
+            window.close()
+            window.deleteLater()
 
 
 if __name__ == "__main__":
