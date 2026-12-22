@@ -2007,6 +2007,9 @@ class NovaWindow(QMainWindow):
         self._refresh_chat_history()
         self._render_current_chat()
         self._installed_models = []
+        self._model_discovery_error = ""
+        self._model_discovery_done = False
+        self._stick_to_bottom = True
         self._model_discovery_worker = None
         self._remote_model_catalog = {}
         self._remote_model_discovery_worker = None
@@ -2232,6 +2235,7 @@ class NovaWindow(QMainWindow):
         self.chat_container_layout.addStretch()
         
         self.chat_scroll.setWidget(self.chat_container)
+        self.chat_scroll.verticalScrollBar().sliderMoved.connect(self._on_chat_user_scrolled)
         main_layout.addWidget(self.chat_scroll, 1)
 
         # Composer
@@ -2377,6 +2381,17 @@ class NovaWindow(QMainWindow):
         brain = getattr(wrapped, "brain", wrapped)
         model = str(getattr(brain, "model", "") or "model")
         remote = self._settings.get("provider") == "remote"
+        if not remote and self._model_discovery_done and not self._installed_models:
+            self.model_selector.setText("◈  No local models  ·  start Ollama  ▾")
+            guidance = (
+                "No local models were found.\n"
+                "Install Ollama and start it, then pull a model, for example: ollama pull qwen2.5:3b.\n"
+                "You can also configure a remote API provider in Settings."
+            )
+            if self._model_discovery_error:
+                guidance += f"\n\nDetails: {self._model_discovery_error}"
+            self.model_selector.setToolTip(guidance)
+            return
         provider = "API" if remote else "LOCAL"
         levels = supported_effort_levels(self._model_capabilities)
         current_effort = effort_label(self._effort) if self._effort in levels else "Default"
@@ -2846,7 +2861,7 @@ class NovaWindow(QMainWindow):
         self.chat_container_layout.addWidget(widget)
         if stretch:
             self.chat_container_layout.addItem(stretch)
-        self._scroll_chat_to_bottom()
+        self._scroll_chat_to_bottom(force=True)
 
     def _clear_activity_panel(self):
         if self.activity_panel is not None:
@@ -2906,8 +2921,17 @@ class NovaWindow(QMainWindow):
             self.streaming_message.deleteLater()
             self.streaming_message = None
 
-    def _scroll_chat_to_bottom(self):
-        QTimer.singleShot(50, lambda: self.chat_scroll.verticalScrollBar().setValue(self.chat_scroll.verticalScrollBar().maximum()))
+    def _on_chat_user_scrolled(self):
+        bar = self.chat_scroll.verticalScrollBar()
+        self._stick_to_bottom = bar.value() >= bar.maximum() - 80
+
+    def _scroll_chat_to_bottom(self, force=False):
+        if force:
+            self._stick_to_bottom = True
+        if not self._stick_to_bottom:
+            return
+        bar = self.chat_scroll.verticalScrollBar()
+        QTimer.singleShot(50, lambda: bar.setValue(bar.maximum()))
 
     def _start_model_discovery(self):
         worker = getattr(self, "_model_discovery_worker", None)
@@ -2916,7 +2940,7 @@ class NovaWindow(QMainWindow):
         worker = ModelDiscoveryWorker(self)
         self._model_discovery_worker = worker
         worker.models_ready.connect(self._on_models_discovered)
-        worker.discovery_failed.connect(lambda _error: None)
+        worker.discovery_failed.connect(self._on_model_discovery_failed)
         worker.finished.connect(lambda current=worker: self._on_model_discovery_finished(current))
         worker.finished.connect(worker.deleteLater)
         worker.start()
@@ -2944,13 +2968,19 @@ class NovaWindow(QMainWindow):
         if self._remote_model_discovery_worker is worker:
             self._remote_model_discovery_worker = None
 
+    def _on_model_discovery_failed(self, error):
+        self._model_discovery_error = str(error)
+        self._installed_models = []
+
     def _on_models_discovered(self, models):
         self._installed_models = list(models or [])
         self._refresh_model_labels()
 
     def _on_model_discovery_finished(self, worker):
+        self._model_discovery_done = True
         if self._model_discovery_worker is worker:
             self._model_discovery_worker = None
+        self._refresh_model_labels()
 
     def _toggle_sidebar(self):
         self._sidebar_collapsed = not self._sidebar_collapsed

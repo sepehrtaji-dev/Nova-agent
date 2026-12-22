@@ -18,6 +18,7 @@ from textual.containers import Horizontal
 from textual.widgets import Input, RichLog, Static
 
 from agent.core import NovaCore
+from utils.friendly_errors import friendly_error
 from agent.introspection import inspect_model, runtime_profile
 
 try:  # reuse the same activity labels as the Rich interface when available
@@ -192,7 +193,11 @@ class NovaTextualApp(App):
             self._set_status("Ready · local Ollama agent")
         except Exception as exc:
             self.query_one("#transcript", RichLog).write(
-                _panel(f"{type(exc).__name__}: {exc}", "Startup error", "red")
+                _panel(
+                    f"{friendly_error(exc)}\n\nTechnical details: {type(exc).__name__}: {exc}",
+                    "Startup error",
+                    "red",
+                )
             )
             self._set_status("Startup failed")
 
@@ -396,7 +401,10 @@ class NovaTextualApp(App):
             elapsed = perf_counter() - started
             self.call_from_thread(self._finish_response, str(response), elapsed)
         except Exception as exc:
-            self.call_from_thread(self._finish_error, f"{type(exc).__name__}: {exc}")
+            self.call_from_thread(
+                self._finish_error,
+                f"{friendly_error(exc)} (details: {type(exc).__name__})",
+            )
 
     def _finish_response(self, response: str, elapsed: float) -> None:
         log = self.query_one("#transcript", RichLog)
@@ -521,7 +529,10 @@ class NovaTextualApp(App):
             lines.append("A model appearing in Ollama metadata does not prove generation works.")
             self.call_from_thread(self._finish_diagnose, "\n".join(lines))
         except Exception as exc:
-            self.call_from_thread(self._finish_error, f"{type(exc).__name__}: {exc}")
+            self.call_from_thread(
+                self._finish_error,
+                f"{friendly_error(exc)} (details: {type(exc).__name__})",
+            )
 
     def _finish_diagnose(self, report: str) -> None:
         log = self.query_one("#transcript", RichLog)
@@ -541,7 +552,10 @@ class NovaTextualApp(App):
             # Without this handler a failed network call to Ollama left the
             # app stuck busy forever: _finish_inspection never ran and the
             # prompt stayed disabled.
-            self.call_from_thread(self._finish_error, f"{type(exc).__name__}: {exc}")
+            self.call_from_thread(
+                self._finish_error,
+                f"{friendly_error(exc)} (details: {type(exc).__name__})",
+            )
             return
         table = Table(show_header=False, expand=True, box=None, padding=(0, 1))
         table.add_column("field", style="dim")
@@ -581,7 +595,10 @@ class NovaTextualApp(App):
             core = NovaCore(status_callback=self._status_from_core)
             self.call_from_thread(self._finish_reset, core)
         except Exception as exc:
-            self.call_from_thread(self._finish_error, f"{type(exc).__name__}: {exc}")
+            self.call_from_thread(
+                self._finish_error,
+                f"{friendly_error(exc)} (details: {type(exc).__name__})",
+            )
 
     def _finish_reset(self, core: NovaCore) -> None:
         self.core = core

@@ -379,6 +379,10 @@ Optional dependencies in **requirements-optional.txt** include PySide6, desktop 
 
 ## Quick start
 
+**No developer tools installed?** Download the latest Windows binary (Nova.exe) from [GitHub Releases](https://github.com/sepehrtaji-dev/Nova-agent/releases/latest) — no Python or Git required. Verify its SHA256 hash as described in [Downloads & SmartScreen](#downloads--smartscreen), then run it.
+
+To build from source instead:
+
 ### 1. Clone the repository
 
 ```bash
