@@ -30,6 +30,7 @@ DEFAULT_SETTINGS = {
     "api_protocol": "auto",
     "effort": "medium",
     "assistant_font_size": "19",
+    "sidebar_collapsed": "false",
     "context_window_tokens": "16384",
     "remote_models": "[]",
     "active_remote_model_id": "",

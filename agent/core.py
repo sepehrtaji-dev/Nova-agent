@@ -35,6 +35,14 @@ def _parse_max_steps(value, default=12, maximum=100):
     return min(max(parsed, 1), maximum)
 
 
+def _native_tools_unsupported(exc) -> bool:
+    """True when a failure says the model/backend cannot do native tool calls."""
+    text = str(exc).casefold()
+    return "tool" in text and (
+        "not support" in text or "unsupported" in text or "does not support" in text
+    )
+
+
 def _tool_failure_message(exc):
     """Human-readable apology for a failed model/tool exchange.
 
@@ -1836,6 +1844,18 @@ class NovaCore:
                 self._record_cancelled_run(message, loop=loop)
                 raise
             logging.exception("Native tool loop failed")
+            if _native_tools_unsupported(exc):
+                # The model cannot do native tool calls. Remember that so later
+                # turns use the non-native tool loop instead of failing again.
+                getter = getattr(self.brain, "get_model_capabilities", None)
+                setter = getattr(self.brain, "set_model_capabilities", None)
+                if callable(getter) and callable(setter):
+                    try:
+                        capabilities = dict(getter() or {})
+                        capabilities["supports_tool_calls"] = False
+                        setter(capabilities)
+                    except Exception:
+                        pass
             response = _tool_failure_message(exc)
             state = getattr(self, "execution_state", None)
             if isinstance(state, dict):

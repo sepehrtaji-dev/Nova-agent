@@ -3,7 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QTabBar, QTabWidget, QToolButton
+from PySide6.QtWidgets import QApplication, QLabel, QTabBar, QTabWidget, QToolButton
 from PySide6.QtGui import QPixmap
 from PySide6.QtGui import QTextOption
 from unittest import mock
@@ -602,6 +602,38 @@ class AnimationTests(unittest.TestCase):
             widget.setGraphicsEffect(None)
             window.close()
             window.deleteLater()
+
+
+class VerificationBadgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_activity_rows_show_verification_badge(self):
+        panel = ActivityTimelineWidget()
+        panel.add_event({
+            "id": "t1",
+            "kind": "tool",
+            "label": "write_file",
+            "state": "completed",
+            "verification": "confirmed",
+        })
+        texts = [label.text() for label in panel.findChildren(QLabel)]
+        self.assertIn("✓ verified", texts)
+        panel.deleteLater()
+
+    def test_activity_rows_show_unverified_badge(self):
+        panel = ActivityTimelineWidget()
+        panel.add_event({
+            "id": "t2",
+            "kind": "tool",
+            "label": "web_search",
+            "state": "completed",
+            "verification": "unverifiable",
+        })
+        texts = [label.text() for label in panel.findChildren(QLabel)]
+        self.assertIn("◇ unverified", texts)
+        panel.deleteLater()
 
 
 if __name__ == "__main__":

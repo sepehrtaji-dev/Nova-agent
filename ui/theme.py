@@ -11,22 +11,22 @@ from PySide6.QtWidgets import QProxyStyle, QStyle
 
 UI_FONT_FAMILY = "Segoe UI"
 
-# Matte graphite surfaces. Violet is reserved for focus, selection and active
-# work; it is not used as a permanent glow or large saturated background.
+# Matte graphite surfaces with a restrained steel accent for focus, selection
+# and active work. No violet, no glow, no large saturated backgrounds.
 BG_MAIN = "#101216"
 BG_PANEL = "#15191f"
 BG_RAISED = "#1a1f27"
 BG_INPUT = "#202630"
 BG_HOVER = "#272e38"
-BG_SELECTED = "#292633"
+BG_SELECTED = "#262c35"
 BORDER = "#2b323d"
 
 TEXT = "#e7e9ee"
 TEXT_MUTED = "#9299a6"
-ACCENT = "#a394c7"
-ACCENT_HOVER = "#b4a7d4"
-ACCENT_SOFT = "#302b3d"
-ACCENT_BORDER = "#625777"
+ACCENT = "#9aa8b8"
+ACCENT_HOVER = "#b6c2d0"
+ACCENT_SOFT = "#242a33"
+ACCENT_BORDER = "#3d4754"
 
 SUCCESS = "#8aa994"
 WARNING = "#bea77d"

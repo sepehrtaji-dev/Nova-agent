@@ -435,17 +435,20 @@ def add_markdown_content(layout, text, font_size=14, incremental=False, on_block
             _emit(index)
         return
     # Incremental: render the first block now (so the bubble is not empty) and
-    # defer the rest one per event-loop tick. A large response no longer builds
-    # one giant QTextDocument layout synchronously on the UI thread (the
-    # multi-second freeze after the model stopped); blocks appear progressively
-    # and the UI keeps painting between them.
+    # defer the rest in short time slices. A large response no longer builds
+    # one giant QTextDocument layout synchronously on the UI thread, and no
+    # fixed one-block-per-tick schedule floods the event loop on long replies.
     _emit(0)
 
     def _rest(index=1):
         if index >= len(blocks):
             return
-        _emit(index)
-        QTimer.singleShot(0, lambda: _rest(index + 1))
+        slice_start = time.monotonic()
+        while index < len(blocks) and time.monotonic() - slice_start < 0.012:
+            _emit(index)
+            index += 1
+        if index < len(blocks):
+            QTimer.singleShot(0, lambda: _rest(index))
 
     QTimer.singleShot(0, _rest)
 
@@ -643,6 +646,15 @@ class ActivityTimelineWidget(QFrame):
                 detail.setWordWrap(True)
                 detail.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
                 text_column.addWidget(detail)
+            verification = str(entry.get("verification") or "").casefold()
+            if verification:
+                badge_text, badge_color = {
+                    "confirmed": ("✓ verified", SUCCESS),
+                    "failed": ("✗ failed", ERROR),
+                }.get(verification, ("◇ unverified", TEXT_MUTED))
+                badge = QLabel(badge_text)
+                badge.setStyleSheet(f"color: {badge_color}; font-size: 10px; font-weight: 650; border: none;")
+                text_column.addWidget(badge)
             row_layout.addLayout(text_column, 1)
             self._rows.addWidget(row)
         self.setVisible(bool(self._entries))
@@ -1303,8 +1315,10 @@ class TypingIndicator(QFrame):
         self._advance()
 
     def _advance(self):
+        previous = self._phase
         self._phase = (self._phase + 1) % len(self._dots)
-        for index, dot in enumerate(self._dots):
+        for index in {previous, self._phase}:
+            dot = self._dots[index]
             color = ACCENT if index == self._phase else TEXT_MUTED
             dot.setStyleSheet(f"color: {color}; border: none; background: transparent;")
 
@@ -1322,7 +1336,7 @@ class MessageWidget(QFrame):
         self.setObjectName("userMessageRow" if is_user else "assistantMessageRow")
         self.setStyleSheet(f"""
             QFrame#userMessageRow, QFrame#assistantMessageRow {{ background: transparent; border: none; }}
-            QFrame#userBubble {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 10px; }}
+            QFrame#userBubble {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 8px; }}
         """)
         row = QHBoxLayout(self)
         # Assistant replies need a clear vertical break after the activity panel.
@@ -2012,6 +2026,7 @@ class NovaWindow(QMainWindow):
         self._active_workers = set()
         self._entrance_animations = set()
         self._typing_indicator = None
+        self._scroll_pending = False
         self.busy = False
         self._context_full = False
         self.thinking_panel = None
@@ -2044,6 +2059,9 @@ class NovaWindow(QMainWindow):
         self._stick_to_bottom = True
         self._model_discovery_worker = None
         self._build_ui()
+        if self._sidebar_collapsed:
+            self.sidebar.setVisible(False)
+            self.sidebar.setMaximumWidth(0)
         self._apply_theme()
         self._refresh_chat_history()
         self._render_current_chat()
@@ -2336,7 +2354,9 @@ class NovaWindow(QMainWindow):
         self.sidebar_toggle.setStyleSheet(f"QPushButton {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid transparent; border-radius: 7px; font-size: 15px; }} QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; border-color: {BORDER}; }}")
         self.sidebar_toggle.clicked.connect(self._toggle_sidebar)
         controls.addWidget(self.sidebar_toggle)
-        self._sidebar_collapsed = False
+        self._sidebar_collapsed = str(
+            self._settings.get("sidebar_collapsed", "false")
+        ).strip().lower() == "true"
         self._sidebar_animation = None
 
         self.think_button = QPushButton("Think")
@@ -2897,7 +2917,6 @@ class NovaWindow(QMainWindow):
         self.chat_container_layout.addWidget(widget)
         if stretch:
             self.chat_container_layout.addItem(stretch)
-        self._animate_entrance(widget)
         self._scroll_chat_to_bottom(force=True)
 
     def _clear_activity_panel(self):
@@ -3000,10 +3019,16 @@ class NovaWindow(QMainWindow):
     def _scroll_chat_to_bottom(self, force=False):
         if force:
             self._stick_to_bottom = True
-        if not self._stick_to_bottom:
+        if not self._stick_to_bottom or self._scroll_pending:
             return
+        self._scroll_pending = True
         bar = self.chat_scroll.verticalScrollBar()
-        QTimer.singleShot(50, lambda: bar.setValue(bar.maximum()))
+
+        def _apply():
+            self._scroll_pending = False
+            bar.setValue(bar.maximum())
+
+        QTimer.singleShot(50, _apply)
 
     def _start_model_discovery(self):
         worker = getattr(self, "_model_discovery_worker", None)
@@ -3057,6 +3082,8 @@ class NovaWindow(QMainWindow):
     def _toggle_sidebar(self):
         self._sidebar_collapsed = not self._sidebar_collapsed
         collapsing = self._sidebar_collapsed
+        self._settings["sidebar_collapsed"] = "true" if collapsing else "false"
+        save_settings(self._settings)
         was_visible = self.sidebar.isVisible()
         current_width = self.sidebar.width() if was_visible else 0
         self.sidebar.setMinimumWidth(0)
@@ -3731,7 +3758,6 @@ class NovaWindow(QMainWindow):
         self.chat_container_layout.addWidget(widget)
         if stretch:
             self.chat_container_layout.addItem(stretch)
-        self._animate_entrance(widget)
         self.chat_store.add_message(self.current_chat_id, "assistant", response)
         self._persist_core_memory()
         self._refresh_chat_history()
