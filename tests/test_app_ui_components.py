@@ -516,7 +516,7 @@ class AppUIComponentTests(unittest.TestCase):
         self.assertGreaterEqual(editor.font().pointSize(), 11)
         block.deleteLater()
 
-    def test_settings_open_as_a_main_workspace_tab_not_a_modal_window(self):
+    def test_settings_open_as_a_reusable_main_workspace_page(self):
         class Memory:
             messages = []
             limit = 24
@@ -540,12 +540,19 @@ class AppUIComponentTests(unittest.TestCase):
               mock.patch.object(NovaWindow, "_start_model_discovery")):
             window = NovaWindow()
             window._open_model_settings()
-            self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Settings")
-            self.assertIs(window.main_content_stack.currentWidget(), window.settings_page)
-            self.assertFalse(window.settings_page.isModal())
-            self.assertFalse(window.settings_page.isWindow())
+            first_page = window.settings_page
+            self.assertIs(window.main_content_stack.currentWidget(), first_page)
+            self.assertEqual(window.main_content_stack.count(), 2)
+            self.assertFalse(first_page.isModal())
+            self.assertFalse(first_page.isWindow())
             window._close_model_settings()
-            self.assertEqual(window.main_content_stack.tabText(window.main_content_stack.currentIndex()), "Workspace")
+            self.assertIs(window.main_content_stack.currentWidget(), window.workspace_page)
+            window._open_model_settings()
+            self.assertIs(window.settings_page, first_page)
+            self.assertEqual(window.main_content_stack.count(), 2)
+            self.assertIs(window.main_content_stack.currentWidget(), first_page)
+            window._close_model_settings()
+            self.assertIs(window.main_content_stack.currentWidget(), window.workspace_page)
             window.close(); window.deleteLater()
 
 
@@ -653,7 +660,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_composer_uses_system_radius_and_keyboard_hint(self):
         window = self.make_window()
-        self.assertIn("border-radius: 8px", window.composer_box.styleSheet())
+        self.assertIn("border-radius: 14px", window.composer_box.styleSheet())
         hints = [
             label.text()
             for label in window.findChildren(QLabel)
@@ -669,6 +676,33 @@ class ComposerTests(unittest.TestCase):
         self.assertIn(ACCENT_BORDER, window.composer_box.styleSheet())
         window._on_composer_focus(False)
         self.assertIn(f"1px solid {BORDER}", window.composer_box.styleSheet())
+        window.close()
+        window.deleteLater()
+
+    def test_empty_chat_welcome_suggestion_populates_composer(self):
+        window = self.make_window()
+        window.current_chat_id = None
+        window.core.short_memory.messages = []
+        window._render_current_chat()
+        self.assertIsNotNone(window.welcome_widget)
+        window._on_welcome_suggestion("Write some code")
+        self.assertEqual(window.input.toPlainText(), "Write some code")
+        window._add_message("user", "Write some code")
+        self.assertIsNone(window.welcome_widget)
+        window.close()
+        window.deleteLater()
+
+    def test_chat_search_filters_visible_history(self):
+        window = self.make_window()
+        window.chat_list.clear()
+        window.chat_list.addItem("Alpha project")
+        window.chat_list.addItem("Beta notes")
+        window._filter_chat_history("alpha")
+        self.assertFalse(window.chat_list.item(0).isHidden())
+        self.assertTrue(window.chat_list.item(1).isHidden())
+        window._filter_chat_history("")
+        self.assertFalse(window.chat_list.item(0).isHidden())
+        self.assertFalse(window.chat_list.item(1).isHidden())
         window.close()
         window.deleteLater()
 

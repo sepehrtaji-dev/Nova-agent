@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QSplitter,
+    QStackedWidget,
     QToolButton,
     QWidgetAction,
     QTabBar,
@@ -348,9 +349,7 @@ class MarkdownLabel(QTextBrowser):
         self._height_update_pending = False
         self.document().contentsChanged.connect(self._schedule_height_update)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        # Wait until the parent chat layout assigns the real viewport width.
-        # Measuring at QTextBrowser's tiny default width clips long replies.
-        self._schedule_height_update()
+        self.update_height()
 
     @staticmethod
     def _is_safe_external_url(url):
@@ -1402,17 +1401,71 @@ class TypingIndicator(QFrame):
         self._timer.stop()
 
 
+class WelcomeWidget(QFrame):
+    suggestion_selected = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("welcomePanel")
+        self.setStyleSheet("QFrame#welcomePanel { background: transparent; border: none; }")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 48, 0, 36)
+        layout.setSpacing(12)
+        layout.addStretch(1)
+
+        mark = QLabel()
+        mark.setFixedSize(54, 54)
+        mark.setAlignment(Qt.AlignCenter)
+        logo = load_nova_logo(44)
+        if not logo.isNull():
+            mark.setPixmap(logo)
+        else:
+            mark.setText("N")
+        mark.setStyleSheet(
+            f"background: {ACCENT_SOFT}; color: {ACCENT}; border: 1px solid {ACCENT_BORDER}; "
+            "border-radius: 16px; font-size: 24px; font-weight: 800;"
+        )
+        layout.addWidget(mark, 0, Qt.AlignHCenter)
+
+        title = QLabel("What should we build?")
+        title.setAlignment(Qt.AlignHCenter)
+        title.setStyleSheet(f"color: {TEXT}; font-size: 25px; font-weight: 750; border: none; background: transparent;")
+        layout.addWidget(title)
+
+        subtitle = QLabel("Ask, build, or analyze with your local agent.")
+        subtitle.setAlignment(Qt.AlignHCenter)
+        subtitle.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; border: none; background: transparent;")
+        layout.addWidget(subtitle)
+
+        suggestions = QHBoxLayout()
+        suggestions.setContentsMargins(0, 20, 0, 0)
+        suggestions.setSpacing(10)
+        for text in ("Explain a concept", "Write some code", "Analyze my files"):
+            button = QPushButton(text)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setStyleSheet(
+                f"QPushButton {{ color: {TEXT}; background: {BG_RAISED}; border: 1px solid {BORDER}; "
+                "border-radius: 10px; padding: 10px 14px; font-size: 12px; font-weight: 600; }"
+                f"QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; color: {ACCENT_HOVER}; }}"
+            )
+            button.clicked.connect(lambda checked=False, value=text: self.suggestion_selected.emit(value))
+            suggestions.addWidget(button)
+        suggestions.addStretch(1)
+        layout.addLayout(suggestions)
+        layout.addStretch(1)
+
+
 class MessageWidget(QFrame):
     def __init__(self, role, text, attachments=None, font_size=16, parent=None,
                  incremental=False, on_block=None):
         super().__init__(parent)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMinimumWidth(0)
         is_user = role == "user"
         self.setObjectName("userMessageRow" if is_user else "assistantMessageRow")
         self.setStyleSheet(f"""
             QFrame#userMessageRow, QFrame#assistantMessageRow {{ background: transparent; border: none; }}
-            QFrame#userBubble {{ background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 8px; }}
+            QFrame#userBubble {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT_BORDER}; border-radius: 14px; }}
         """)
         row = QHBoxLayout(self)
         # Assistant replies need a clear vertical break after the activity panel.
@@ -1752,6 +1805,18 @@ class ModelSettingsDialog(QDialog):
         layout.setSpacing(15)
         scroll.setWidget(content)
         root_layout.addWidget(scroll)
+
+        navigation = QHBoxLayout()
+        back_button = QPushButton("Back to workspace")
+        back_button.setCursor(Qt.PointingHandCursor)
+        back_button.setStyleSheet(
+            f"QPushButton {{ color: {TEXT_MUTED}; background: transparent; border: none; "
+            f"padding: 0 0 8px 0; text-align: left; }} QPushButton:hover {{ color: {ACCENT_HOVER}; }}"
+        )
+        back_button.clicked.connect(self.cancelled.emit)
+        navigation.addWidget(back_button)
+        navigation.addStretch(1)
+        layout.addLayout(navigation)
 
         brand = QLabel("NOVA  /  SETTINGS")
         brand.setStyleSheet(f"color: {ACCENT}; font-size: 10px; font-weight: 800; letter-spacing: 2px;")
@@ -2136,6 +2201,7 @@ class NovaWindow(QMainWindow):
         self._model_discovery_worker = None
         self._build_ui()
         if self._sidebar_collapsed:
+            self.sidebar.setMinimumWidth(0)
             self.sidebar.setVisible(False)
             self.sidebar.setMaximumWidth(0)
         self._apply_theme()
@@ -2207,45 +2273,51 @@ class NovaWindow(QMainWindow):
     def _build_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
-        main_layout = QHBoxLayout(central)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+        root_layout = QHBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
         splitter = QSplitter(Qt.Horizontal)
         self.splitter = splitter
         splitter.setHandleWidth(1)
-        main_layout.addWidget(splitter)
+        root_layout.addWidget(splitter)
 
-        # Sidebar
+        self._sidebar_collapsed = str(
+            self._settings.get("sidebar_collapsed", "false")
+        ).strip().lower() == "true"
+        self._sidebar_animation = None
+
         sidebar = QFrame()
         self.sidebar = sidebar
         sidebar.setObjectName("sidebar")
-        sidebar.setMinimumWidth(224)
-        sidebar.setMaximumWidth(272)
+        sidebar.setMinimumWidth(236)
+        sidebar.setMaximumWidth(280)
         sidebar.setStyleSheet(f"QFrame#sidebar {{ background: {BG_PANEL}; border-right: 1px solid {BORDER}; }}")
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(16, 18, 14, 16)
-        sidebar_layout.setSpacing(10)
+        sidebar_layout.setContentsMargins(16, 20, 14, 16)
+        sidebar_layout.setSpacing(12)
 
         brand_row = QHBoxLayout()
         brand_row.setContentsMargins(0, 0, 0, 0)
         brand_row.setSpacing(11)
         brand_mark = QLabel()
         brand_mark.setAlignment(Qt.AlignCenter)
-        brand_mark.setFixedSize(32, 32)
-        brand_mark.setStyleSheet(f"background: {BG_INPUT}; border: 1px solid {BORDER}; border-radius: 10px;")
-        brand_logo = load_nova_logo(30)
+        brand_mark.setFixedSize(36, 36)
+        brand_logo = load_nova_logo(32)
         if not brand_logo.isNull():
             brand_mark.setPixmap(brand_logo)
         else:
             brand_mark.setText("N")
-            brand_mark.setStyleSheet(f"background: {BG_INPUT}; color: {ACCENT}; border: 1px solid {BORDER}; border-radius: 10px; font-size: 17px; font-weight: 800;")
+        brand_mark.setStyleSheet(
+            f"background: {ACCENT_SOFT}; color: {ACCENT}; border: 1px solid {ACCENT_BORDER}; "
+            "border-radius: 11px; font-size: 18px; font-weight: 800;"
+        )
         brand_row.addWidget(brand_mark)
         brand_text = QVBoxLayout()
         brand_text.setSpacing(1)
         title = QLabel("Nova")
-        title.setStyleSheet(f"font-size: 17px; font-weight: 750; color: {TEXT}; border: none; background: transparent;")
-        subtitle = QLabel("LOCAL AI WORKSPACE")
+        title.setStyleSheet(f"font-size: 18px; font-weight: 750; color: {TEXT}; border: none; background: transparent;")
+        subtitle = QLabel("AGENT WORKSPACE")
         subtitle.setStyleSheet(f"font-size: 9px; color: {TEXT_MUTED}; border: none; background: transparent;")
         brand_text.addWidget(title)
         brand_text.addWidget(subtitle)
@@ -2253,15 +2325,33 @@ class NovaWindow(QMainWindow):
         brand_row.addStretch(1)
         sidebar_layout.addLayout(brand_row)
 
-        new_chat_btn = QPushButton("+ New Chat")
-        new_chat_btn.setFixedHeight(38)
-        new_chat_btn.setStyleSheet(f"QPushButton {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 7px; padding: 0 12px; color: {TEXT}; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; }} QPushButton:pressed {{ background: {BG_INPUT}; }}")
+        new_chat_btn = QPushButton("  New chat")
+        new_chat_btn.setIcon(make_icon("plus", ACCENT, 16, 2.2))
+        new_chat_btn.setFixedHeight(42)
         new_chat_btn.setCursor(Qt.PointingHandCursor)
+        new_chat_btn.setStyleSheet(
+            f"QPushButton {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT_BORDER}; border-radius: 10px; "
+            f"padding: 0 12px; color: {TEXT}; font-weight: 650; text-align: left; }}"
+            f"QPushButton:hover {{ background: {BG_SELECTED}; border-color: {ACCENT}; }}"
+            f"QPushButton:pressed {{ background: {BG_INPUT}; }}"
+        )
         new_chat_btn.clicked.connect(self._new_chat)
         sidebar_layout.addWidget(new_chat_btn)
 
-        label_chats = QLabel("CHATS")
-        label_chats.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 1px; margin-top: 13px; border: none; background: transparent;")
+        self.chat_search = QLineEdit()
+        self.chat_search.setPlaceholderText("Search chats")
+        self.chat_search.setClearButtonEnabled(True)
+        self.chat_search.setFixedHeight(34)
+        self.chat_search.setStyleSheet(
+            f"QLineEdit {{ background: {BG_INPUT}; color: {TEXT}; border: 1px solid {BORDER}; "
+            "border-radius: 9px; padding: 0 10px; selection-background-color: "
+            f"{ACCENT_SOFT}; }} QLineEdit:focus {{ border-color: {ACCENT_BORDER}; }}"
+        )
+        self.chat_search.textChanged.connect(self._filter_chat_history)
+        sidebar_layout.addWidget(self.chat_search)
+
+        label_chats = QLabel("RECENT CHATS")
+        label_chats.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 1px; margin-top: 4px; border: none; background: transparent;")
         sidebar_layout.addWidget(label_chats)
 
         self.chat_list = QListWidget()
@@ -2269,38 +2359,39 @@ class NovaWindow(QMainWindow):
         self.chat_list.setSpacing(4)
         self.chat_list.setTextElideMode(Qt.ElideRight)
         self.chat_list.setUniformItemSizes(True)
-        self.chat_list.setStyleSheet(f"QListWidget {{ background: transparent; border: none; outline: none; }} QListWidget::item {{ color: {TEXT_MUTED}; padding: 0 11px; min-height: 38px; border: 1px solid transparent; border-radius: 8px; }} QListWidget::item:hover {{ background: {BG_HOVER}; color: {TEXT}; }} QListWidget::item:selected {{ background: {BG_SELECTED}; color: {TEXT}; border: 1px solid {ACCENT_BORDER}; }}")
+        self.chat_list.setStyleSheet(
+            f"QListWidget {{ background: transparent; border: none; outline: none; }}"
+            f"QListWidget::item {{ color: {TEXT_MUTED}; padding: 0 11px; min-height: 42px; "
+            f"border: 1px solid transparent; border-radius: 9px; }}"
+            f"QListWidget::item:hover {{ background: {BG_HOVER}; color: {TEXT}; }}"
+            f"QListWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; border: 1px solid {ACCENT_BORDER}; }}"
+        )
         self.chat_list.itemClicked.connect(self._on_chat_selected)
         sidebar_layout.addWidget(self.chat_list, 1)
 
-        settings_btn = QPushButton("⚙  Settings")
+        settings_btn = QPushButton("  Settings")
+        settings_btn.setIcon(make_icon("settings", TEXT_MUTED, 16))
         settings_btn.setFixedHeight(40)
-        settings_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 8px; text-align: left; padding: 0 10px; color: {TEXT_MUTED}; font-size: 13px; }} QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; border-color: {BORDER}; }}")
         settings_btn.setCursor(Qt.PointingHandCursor)
+        settings_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 9px; "
+            f"text-align: left; padding: 0 10px; color: {TEXT_MUTED}; font-size: 13px; }}"
+            f"QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; border-color: {BORDER}; }}"
+        )
         settings_btn.clicked.connect(self._open_model_settings)
         sidebar_layout.addWidget(settings_btn)
-
         splitter.addWidget(sidebar)
 
-        # Main Content
-        main_content = QTabWidget()
+        main_content = QStackedWidget()
         main_content.setObjectName("workspaceViews")
-        main_content.setDocumentMode(True)
-        main_content.setStyleSheet(f"""
-            QTabWidget#workspaceViews::pane {{ border: none; background: {BG_MAIN}; }}
-            QTabBar::tab {{ color: {TEXT_MUTED}; background: {BG_PANEL}; border: 1px solid {BORDER}; border-bottom: none; padding: 7px 17px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; font-size: 11px; }}
-            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_INPUT}; border-color: {ACCENT}; }}
-            QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {BG_HOVER}; }}
-        """)
+        main_content.setStyleSheet(f"QStackedWidget#workspaceViews {{ background: {BG_MAIN}; border: none; }}")
+
         workspace_page = QWidget()
         self.workspace_page = workspace_page
-        main_layout = QVBoxLayout(workspace_page)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+        workspace_layout = QVBoxLayout(workspace_page)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(0)
 
-        # Header
-        # Live activity state: the chip itself is rendered in the composer
-        # area (created below); only the animation state lives here.
         self._status_phase = 0
         self._activity_text = ""
         self._answer_started = False
@@ -2308,20 +2399,25 @@ class NovaWindow(QMainWindow):
         self._status_timer.setInterval(420)
         self._status_timer.timeout.connect(self._animate_status)
 
-        self.model_selector = QPushButton("Loading model…")
-        self.model_selector.setCursor(Qt.PointingHandCursor)
-        self.model_selector.setMinimumHeight(36)
-        self.model_selector.setIcon(make_icon("chevron_down", TEXT_MUTED, 13))
-        self.model_selector.setLayoutDirection(Qt.LeftToRight)
-        self.model_selector.setStyleSheet(f"QPushButton {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 7px; padding: 0 11px; color: {TEXT}; font-size: 12px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; }}")
-        self.model_selector.clicked.connect(self._show_model_menu)
+        header = QFrame()
+        header.setObjectName("workspaceHeader")
+        header.setFixedHeight(64)
+        header.setStyleSheet(f"QFrame#workspaceHeader {{ background: {BG_MAIN}; border-bottom: 1px solid {BORDER}; }}")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 10, 16, 10)
+        header_layout.setSpacing(10)
 
-        # Independent agent sessions, presented as browser-like tabs.
-        tabs_row = QWidget()
-        tabs_row.setObjectName("agentTabsRow")
-        tabs_layout = QHBoxLayout(tabs_row)
-        tabs_layout.setContentsMargins(14, 7, 14, 6)
-        tabs_layout.setSpacing(8)
+        self.sidebar_toggle = QPushButton("☰")
+        self.sidebar_toggle.setFixedSize(34, 34)
+        self.sidebar_toggle.setToolTip("Hide or show the sidebar")
+        self.sidebar_toggle.setCursor(Qt.PointingHandCursor)
+        self.sidebar_toggle.setStyleSheet(
+            f"QPushButton {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid transparent; "
+            f"border-radius: 9px; font-size: 16px; }} QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; border-color: {BORDER}; }}"
+        )
+        self.sidebar_toggle.clicked.connect(self._toggle_sidebar)
+        header_layout.addWidget(self.sidebar_toggle)
+
         self.agent_tabs = QTabWidget()
         self.agent_tabs.setObjectName("agentTabs")
         self.agent_tabs.setDocumentMode(True)
@@ -2330,8 +2426,8 @@ class NovaWindow(QMainWindow):
         self.agent_tabs.setFixedHeight(40)
         self.agent_tabs.setStyleSheet(f"""
             QTabWidget#agentTabs::pane {{ border: none; background: transparent; }}
-            QTabBar::tab {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid transparent; border-bottom: 2px solid transparent; border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 7px 32px 7px 12px; min-width: 94px; max-width: 190px; margin-right: 3px; }}
-            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_PANEL}; border-color: {BORDER}; border-bottom: 2px solid {ACCENT}; }}
+            QTabBar::tab {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 7px 32px 7px 12px; min-width: 88px; max-width: 190px; margin-right: 4px; }}
+            QTabBar::tab:selected {{ color: {TEXT}; background: {BG_RAISED}; border-color: {BORDER}; }}
             QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {BG_HOVER}; }}
         """)
         self.agent_tab_bar = self.agent_tabs.tabBar()
@@ -2342,55 +2438,92 @@ class NovaWindow(QMainWindow):
         self._install_agent_tab_close_button(0)
         self.agent_tabs.currentChanged.connect(self._on_agent_tab_changed)
         self.agent_tab_bar.tabMoved.connect(self._on_agent_tab_moved)
-        tabs_layout.addWidget(self.agent_tabs, 1)
-        add_agent_tab = QPushButton("+")
-        add_agent_tab.setFixedSize(28, 28)
-        add_agent_tab.setToolTip("New agent tab")
-        add_agent_tab.setStyleSheet(f"QPushButton {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid {BORDER}; border-radius: 7px; font-size: 17px; }} QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; }}")
-        add_agent_tab.clicked.connect(self._new_agent_tab)
-        tabs_layout.addWidget(add_agent_tab)
-        main_layout.addWidget(tabs_row)
+        header_layout.addWidget(self.agent_tabs, 1)
 
-        # Chat Area
+        add_agent_tab = QPushButton("+")
+        add_agent_tab.setFixedSize(30, 30)
+        add_agent_tab.setToolTip("New agent tab")
+        add_agent_tab.setCursor(Qt.PointingHandCursor)
+        add_agent_tab.setStyleSheet(
+            f"QPushButton {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid {BORDER}; "
+            f"border-radius: 9px; font-size: 18px; }} QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; }}"
+        )
+        add_agent_tab.clicked.connect(self._new_agent_tab)
+        header_layout.addWidget(add_agent_tab)
+        header_layout.addSpacing(8)
+
+        self.status_row = QWidget()
+        self.status_row.setAttribute(Qt.WA_TranslucentBackground, True)
+        status_row_layout = QHBoxLayout(self.status_row)
+        status_row_layout.setContentsMargins(0, 0, 0, 0)
+        status_row_layout.setSpacing(7)
+        self.status_indicator = QLabel("●")
+        self.status_indicator.setAlignment(Qt.AlignVCenter | Qt.AlignHCenter)
+        self.status_indicator.setStyleSheet(f"color: {ACCENT}; font-size: 8px; border: none; background: transparent;")
+        status_row_layout.addWidget(self.status_indicator)
+        self.status_label = QLabel()
+        self.status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none; background: transparent;")
+        status_row_layout.addWidget(self.status_label)
+        self.status_row.hide()
+        header_layout.addWidget(self.status_row)
+
+        self.model_selector = QPushButton("Loading model…")
+        self.model_selector.setCursor(Qt.PointingHandCursor)
+        self.model_selector.setMinimumHeight(34)
+        self.model_selector.setMinimumWidth(180)
+        self.model_selector.setMaximumWidth(310)
+        self.model_selector.setIcon(make_icon("chevron_down", TEXT_MUTED, 13))
+        self.model_selector.setLayoutDirection(Qt.LeftToRight)
+        self.model_selector.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: 1px solid {BORDER}; border-radius: 9px; "
+            f"padding: 0 10px; color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; text-align: left; }}"
+            f"QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; color: {TEXT}; }}"
+        )
+        self.model_selector.clicked.connect(self._show_model_menu)
+        header_layout.addWidget(self.model_selector)
+        workspace_layout.addWidget(header)
+
         self.chat_scroll = QScrollArea()
-        self.chat_scroll.setStyleSheet(f"QScrollArea {{ background: {BG_MAIN}; border: none; }}")
+        self.chat_scroll.setObjectName("chatScroll")
+        self.chat_scroll.setStyleSheet(f"QScrollArea#chatScroll {{ background: {BG_MAIN}; border: none; }}")
         self.chat_scroll.setWidgetResizable(True)
         self.chat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        
+        self.chat_scroll.setAlignment(Qt.AlignHCenter)
+
         self.chat_container = QWidget()
+        self.chat_container.setObjectName("chatContainer")
+        self.chat_container.setMaximumWidth(1080)
         self.chat_container.setStyleSheet(f"background: {BG_MAIN};")
         self.chat_container_layout = QVBoxLayout(self.chat_container)
-        self.chat_container_layout.setContentsMargins(48, 28, 48, 30)
+        self.chat_container_layout.setContentsMargins(40, 28, 40, 28)
         self.chat_container_layout.setSpacing(0)
         self.chat_container_layout.addStretch()
-        
+
         self.chat_scroll.setWidget(self.chat_container)
         self.chat_scroll.verticalScrollBar().sliderMoved.connect(self._on_chat_user_scrolled)
-        main_layout.addWidget(self.chat_scroll, 1)
+        workspace_layout.addWidget(self.chat_scroll, 1)
 
-        # Composer
         composer_area = QFrame()
         composer_area.setObjectName("composerArea")
         composer_area.setStyleSheet(f"QFrame#composerArea {{ background: {BG_MAIN}; border-top: 1px solid {BORDER}; }}")
         composer_layout = QVBoxLayout(composer_area)
-        composer_layout.setContentsMargins(34, 12, 34, 16)
+        composer_layout.setContentsMargins(48, 12, 48, 18)
+        composer_layout.setSpacing(8)
 
         self.composer_box = QFrame()
         self.composer_box.setObjectName("composerBox")
-        self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 8px; }}")
+        self.composer_box.setStyleSheet(f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: 14px; }}")
         box_layout = QVBoxLayout(self.composer_box)
-        box_layout.setContentsMargins(13, 9, 12, 9)
-        box_layout.setSpacing(4)
+        box_layout.setContentsMargins(14, 10, 12, 10)
+        box_layout.setSpacing(6)
 
         self.input = ComposerEdit()
         self.input.focus_changed.connect(self._on_composer_focus)
         self.input.setPlaceholderText("Message Nova…")
-        self.input.setStyleSheet(f"QPlainTextEdit {{ color: {TEXT}; font-size: 15px; background: transparent; border: none; padding: 5px 3px; selection-background-color: {ACCENT_SOFT}; }}")
+        self.input.setStyleSheet(f"QPlainTextEdit {{ color: {TEXT}; font-size: 15px; background: transparent; border: none; padding: 6px 3px; selection-background-color: {ACCENT_SOFT}; }}")
         self.input.submitted.connect(self._send)
         box_layout.addWidget(self.input)
 
-        # Pending files appear as portrait cards in a horizontal carousel
-        # above the text editor, like a modern chat composer.
         self.attachment_scroll = QScrollArea()
         self.attachment_scroll.setObjectName("attachmentCarousel")
         self.attachment_scroll.setWidgetResizable(True)
@@ -2398,7 +2531,7 @@ class NovaWindow(QMainWindow):
         self.attachment_scroll.setAttribute(Qt.WA_TranslucentBackground, True)
         self.attachment_scroll.viewport().setAutoFillBackground(False)
         self.attachment_scroll.viewport().setStyleSheet("background: transparent; border: none;")
-        self.attachment_scroll.setFixedHeight(112)
+        self.attachment_scroll.setFixedHeight(104)
         self.attachment_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.attachment_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.attachment_scroll.setStyleSheet(f"QScrollArea#attachmentCarousel {{ background: transparent; border: none; }} QScrollBar:horizontal {{ height: 6px; background: transparent; }} QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 3px; min-width: 24px; }} QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}")
@@ -2415,26 +2548,15 @@ class NovaWindow(QMainWindow):
 
         controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(8)
 
         add_btn = QPushButton()
-        add_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; }} QPushButton:hover {{ background: {BG_INPUT}; border-radius: 6px; }}")
+        add_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; }} QPushButton:hover {{ background: {BG_INPUT}; border-radius: 8px; }}")
         add_btn.setIcon(make_icon("plus", TEXT_MUTED, 18))
-        add_btn.setFixedSize(30, 30)
+        add_btn.setFixedSize(32, 32)
         add_btn.setToolTip("Attach files")
         add_btn.clicked.connect(self._choose_attachments)
         controls.addWidget(add_btn)
-
-        self.sidebar_toggle = QPushButton("☰")
-        self.sidebar_toggle.setFixedSize(30, 30)
-        self.sidebar_toggle.setToolTip("Hide or show the sidebar")
-        self.sidebar_toggle.setCursor(Qt.PointingHandCursor)
-        self.sidebar_toggle.setStyleSheet(f"QPushButton {{ color: {TEXT_MUTED}; background: transparent; border: 1px solid transparent; border-radius: 7px; font-size: 15px; }} QPushButton:hover {{ color: {TEXT}; background: {BG_INPUT}; border-color: {BORDER}; }}")
-        self.sidebar_toggle.clicked.connect(self._toggle_sidebar)
-        controls.addWidget(self.sidebar_toggle)
-        self._sidebar_collapsed = str(
-            self._settings.get("sidebar_collapsed", "false")
-        ).strip().lower() == "true"
-        self._sidebar_animation = None
 
         self.think_button = QPushButton("Think")
         self.think_button.setCheckable(True)
@@ -2442,8 +2564,8 @@ class NovaWindow(QMainWindow):
         self.think_button.setEnabled(False)
         self.think_button.setToolTip("Checking whether this model supports reasoning…")
         self.think_button.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {TEXT_MUTED}; border: 1px solid {BORDER}; border-radius: 8px; padding: 0 11px; font-size: 11px; font-weight: 600; }}"
-            f"QPushButton:checked {{ background: {BG_INPUT}; color: {ACCENT}; border-color: {ACCENT}; }}"
+            f"QPushButton {{ background: transparent; color: {TEXT_MUTED}; border: 1px solid {BORDER}; border-radius: 9px; padding: 0 12px; font-size: 11px; font-weight: 600; }}"
+            f"QPushButton:checked {{ background: {ACCENT_SOFT}; color: {ACCENT_HOVER}; border-color: {ACCENT_BORDER}; }}"
             f"QPushButton:disabled {{ color: {TEXT_MUTED}; border-color: {BORDER}; }}"
         )
         self.think_button.setFixedHeight(32)
@@ -2453,60 +2575,34 @@ class NovaWindow(QMainWindow):
         self.context_meter = ContextUsageMeter()
         self.context_meter.set_usage(0, max(1024, int(self._settings.get("context_window_tokens", "16384") or 16384) - 1536))
         controls.addWidget(self.context_meter)
-
         controls.addStretch()
 
-        self.model_selector.setMinimumHeight(32)
-        self.model_selector.setMaximumWidth(330)
-        self.model_selector.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {BORDER}; border-radius: 7px; padding: 0 9px; color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; text-align: left; }} QPushButton:hover {{ background: {BG_HOVER}; border-color: {ACCENT_BORDER}; color: {TEXT}; }}")
-        controls.addWidget(self.model_selector)
-
         self.send_button = QPushButton()
-        self.send_button.setStyleSheet(f"QPushButton {{ background: {ACCENT}; border: none; border-radius: 8px; }} QPushButton:hover {{ background: {ACCENT_HOVER}; }} QPushButton:pressed {{ background: {ACCENT_BORDER}; }} QPushButton:disabled {{ background: {BORDER}; }}")
+        self.send_button.setStyleSheet(f"QPushButton {{ background: {ACCENT}; border: none; border-radius: 10px; }} QPushButton:hover {{ background: {ACCENT_HOVER}; }} QPushButton:pressed {{ background: {ACCENT_BORDER}; }} QPushButton:disabled {{ background: {BORDER}; }}")
         self.send_button.setIcon(make_icon("arrow_up", BG_MAIN, 17, 2.5))
-        self.send_button.setFixedSize(32, 32)
+        self.send_button.setFixedSize(34, 34)
         self.send_button.setToolTip("Send message")
         self.send_button.clicked.connect(self._send)
         controls.addWidget(self.send_button)
-
         box_layout.addLayout(controls)
 
         hint = QLabel("Enter to send · Shift+Enter for a new line")
         hint.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none; background: transparent;")
         box_layout.addWidget(hint)
-
-        # Tiny live activity chip above the input box: a pulsing dot plus the
-        # current phase in human words ("Thinking…", "Searching the web…",
-        # "Writing…") so the user always knows what Nova is doing.
-        self.status_row = QWidget()
-        self.status_row.setAttribute(Qt.WA_TranslucentBackground, True)
-        status_row_layout = QHBoxLayout(self.status_row)
-        status_row_layout.setContentsMargins(8, 2, 8, 2)
-        status_row_layout.setSpacing(7)
-        self.status_indicator = QLabel("●")
-        self.status_indicator.setAlignment(Qt.AlignVCenter | Qt.AlignHCenter)
-        self.status_indicator.setStyleSheet(f"color: {ACCENT}; font-size: 8px; border: none; background: transparent;")
-        status_row_layout.addWidget(self.status_indicator)
-        self.status_label = QLabel()
-        self.status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none; background: transparent;")
-        status_row_layout.addWidget(self.status_label)
-        status_row_layout.addStretch()
-        self.status_row.hide()
-        composer_layout.addWidget(self.status_row)
-
         composer_layout.addWidget(self.composer_box)
-        main_layout.addWidget(composer_area)
+        workspace_layout.addWidget(composer_area)
 
-        main_content.addTab(workspace_page, "Workspace")
+        main_content.addWidget(workspace_page)
         main_content.setCurrentWidget(workspace_page)
         self.main_content_stack = main_content
         self._view_transition = None
         main_content.currentChanged.connect(self._animate_main_view)
         self.settings_page = None
+        self.welcome_widget = None
         splitter.addWidget(main_content)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([272, 968])
+        splitter.setSizes([248, 992])
 
     def _apply_theme(self):
         """Install Nova's shared desktop palette and restrained widget metrics."""
@@ -2770,6 +2866,12 @@ class NovaWindow(QMainWindow):
         if callable(save_state) and isinstance(execution_state, dict):
             save_state(self.current_chat_id, execution_state)
 
+    def _filter_chat_history(self, text):
+        needle = str(text or "").strip().casefold()
+        for row in range(self.chat_list.count()):
+            item = self.chat_list.item(row)
+            item.setHidden(bool(needle and needle not in item.text().casefold()))
+
     def _refresh_chat_history(self):
         self.chat_list.blockSignals(True)
         self.chat_list.clear()
@@ -2782,6 +2884,7 @@ class NovaWindow(QMainWindow):
             if chat["id"] == self.current_chat_id:
                 self.chat_list.setCurrentItem(item)
         self.chat_list.blockSignals(False)
+        self._filter_chat_history(self.chat_search.text())
         self._refresh_model_labels()
 
     def _sync_active_agent_session(self):
@@ -2963,6 +3066,19 @@ class NovaWindow(QMainWindow):
         self._render_current_chat()
         self._probe_model_capabilities()
 
+    def _hide_welcome(self):
+        widget = getattr(self, "welcome_widget", None)
+        if widget is None:
+            return
+        self.chat_container_layout.removeWidget(widget)
+        widget.hide()
+        widget.deleteLater()
+        self.welcome_widget = None
+
+    def _on_welcome_suggestion(self, text):
+        self.input.setPlainText(text)
+        self.input.setFocus()
+
     def _render_current_chat(self):
         # These widgets belong to the previously rendered transcript. Clear the
         # references before scheduling their Qt widgets for deletion so later
@@ -2971,10 +3087,12 @@ class NovaWindow(QMainWindow):
         self.streaming_message = None
         self.task_plan_panel = None
         self.activity_panel = None
+        self.welcome_widget = None
         messages = self._restore_core_memory(self.current_chat_id) if self.current_chat_id else []
         while self.chat_container_layout.count():
             item = self.chat_container_layout.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
                 
         for item in messages:
@@ -2985,14 +3103,21 @@ class NovaWindow(QMainWindow):
             )
             self.chat_container_layout.addWidget(widget)
             
-        self.chat_container_layout.addStretch()
         plan = getattr(self.core, "execution_state", {}).get("last_plan")
-        if isinstance(plan, dict) and plan.get("steps"):
+        has_plan = isinstance(plan, dict) and bool(plan.get("steps"))
+        if not messages and not has_plan:
+            welcome = WelcomeWidget()
+            welcome.suggestion_selected.connect(self._on_welcome_suggestion)
+            self.welcome_widget = welcome
+            self.chat_container_layout.addWidget(welcome)
+        self.chat_container_layout.addStretch()
+        if has_plan:
             self._insert_task_plan_panel().set_plan(plan)
         self._scroll_chat_to_bottom()
         self._refresh_context_meter()
 
     def _add_message(self, role, text, attachments=None):
+        self._hide_welcome()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         widget = MessageWidget(role, text, attachments=attachments, font_size=int(self._settings.get("assistant_font_size", "19") or 19))
         self.chat_container_layout.addWidget(widget)
@@ -3009,6 +3134,7 @@ class NovaWindow(QMainWindow):
     def _insert_activity_panel(self):
         if self.activity_panel is not None:
             return self.activity_panel
+        self._hide_welcome()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         self.activity_panel = ActivityTimelineWidget()
         self.chat_container_layout.addWidget(self.activity_panel)
@@ -3025,6 +3151,7 @@ class NovaWindow(QMainWindow):
     def _insert_task_plan_panel(self):
         if self.task_plan_panel is not None:
             return self.task_plan_panel
+        self._hide_welcome()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         self.task_plan_panel = TaskPlanWidget()
         self.chat_container_layout.addWidget(self.task_plan_panel)
@@ -3033,6 +3160,7 @@ class NovaWindow(QMainWindow):
         return self.task_plan_panel
 
     def _insert_thinking_panel(self):
+        self._hide_welcome()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         panel = ThinkingPanel()
         self.chat_container_layout.addWidget(panel)
@@ -3044,6 +3172,7 @@ class NovaWindow(QMainWindow):
     def _ensure_streaming_message(self):
         if self.streaming_message is not None:
             return self.streaming_message
+        self._hide_welcome()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         self.streaming_message = StreamingMessageWidget(font_size=int(self._settings.get("assistant_font_size", "19") or 19))
         self.chat_container_layout.addWidget(self.streaming_message)
@@ -3075,6 +3204,7 @@ class NovaWindow(QMainWindow):
 
     def _insert_typing_indicator(self):
         self._discard_typing_indicator()
+        self._hide_welcome()
         indicator = TypingIndicator()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         self.chat_container_layout.addWidget(indicator)
@@ -3175,16 +3305,16 @@ class NovaWindow(QMainWindow):
         animation.setDuration(240)
         animation.setEasingCurve(QEasingCurve.InOutCubic)
         animation.setStartValue(current_width)
-        animation.setEndValue(0 if collapsing else 272)
+        animation.setEndValue(0 if collapsing else 248)
         if not collapsing:
             self.sidebar.setMaximumWidth(current_width)
         def finish():
             if collapsing:
                 self.sidebar.setVisible(False)
-                self.sidebar.setMaximumWidth(292)
+                self.sidebar.setMaximumWidth(280)
             else:
                 self.sidebar.setMinimumWidth(236)
-                self.sidebar.setMaximumWidth(292)
+                self.sidebar.setMaximumWidth(280)
         animation.finished.connect(finish)
         self._sidebar_animation = animation
         animation.start()
@@ -3376,17 +3506,18 @@ class NovaWindow(QMainWindow):
     def _open_model_settings(self):
         if self.busy:
             return
-        if self.settings_page is not None:
-            self.main_content_stack.removeWidget(self.settings_page)
-            self.settings_page.deleteLater()
-        page = ModelSettingsDialog(self._settings, getattr(self, "_installed_models", []), self)
-        page.setModal(False)
-        page.setWindowFlags(Qt.Widget)
-        page.saved.connect(self._apply_model_settings)
-        page.cancelled.connect(self._close_model_settings)
-        self.settings_page = page
-        self.main_content_stack.addTab(page, "Settings")
-        self.main_content_stack.setCurrentWidget(page)
+        if self.settings_page is None:
+            page = ModelSettingsDialog(self._settings, getattr(self, "_installed_models", []), self)
+            page.setModal(False)
+            page.setWindowFlags(Qt.Widget)
+            page.setMinimumSize(0, 0)
+            page.setMaximumSize(16777215, 16777215)
+            page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            page.saved.connect(self._apply_model_settings)
+            page.cancelled.connect(self._close_model_settings)
+            self.settings_page = page
+            self.main_content_stack.addWidget(page)
+        self.main_content_stack.setCurrentWidget(self.settings_page)
 
     def _animate_main_view(self, index):
         """Use a short, non-blocking fade when switching Workspace/Settings."""
@@ -3525,7 +3656,7 @@ class NovaWindow(QMainWindow):
     def _on_composer_focus(self, focused):
         border = ACCENT_BORDER if focused else BORDER
         self.composer_box.setStyleSheet(
-            f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {border}; border-radius: 8px; }}"
+            f"QFrame#composerBox {{ background: {BG_RAISED}; border: 1px solid {border}; border-radius: 14px; }}"
         )
 
     def _send(self):
@@ -3841,6 +3972,7 @@ class NovaWindow(QMainWindow):
             "nova", response, font_size=font_size,
             incremental=True, on_block=self._scroll_chat_to_bottom,
         )
+        self._hide_welcome()
         stretch = self.chat_container_layout.takeAt(self.chat_container_layout.count() - 1)
         self.chat_container_layout.addWidget(widget)
         if stretch:

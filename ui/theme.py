@@ -1,9 +1,4 @@
-"""Nova desktop design system.
-
-A restrained graphite palette, platform-aware Qt metrics, and one shared
-application stylesheet. Feature widgets should consume these tokens rather
-than introducing one-off colours for the same semantic state.
-"""
+"""Nova desktop design system."""
 from __future__ import annotations
 
 from PySide6.QtGui import QColor, QPalette
@@ -11,26 +6,24 @@ from PySide6.QtWidgets import QProxyStyle, QStyle
 
 UI_FONT_FAMILY = "Segoe UI"
 
-# Matte graphite surfaces with a restrained steel accent for focus, selection
-# and active work. No violet, no glow, no large saturated backgrounds.
-BG_MAIN = "#101216"
-BG_PANEL = "#15191f"
-BG_RAISED = "#1a1f27"
-BG_INPUT = "#202630"
-BG_HOVER = "#272e38"
-BG_SELECTED = "#262c35"
-BORDER = "#2b323d"
+BG_MAIN = "#0b0e14"
+BG_PANEL = "#11151d"
+BG_RAISED = "#171c26"
+BG_INPUT = "#1d2430"
+BG_HOVER = "#232c3a"
+BG_SELECTED = "#202938"
+BORDER = "#2a3444"
 
-TEXT = "#e7e9ee"
-TEXT_MUTED = "#9299a6"
-ACCENT = "#9aa8b8"
-ACCENT_HOVER = "#b6c2d0"
-ACCENT_SOFT = "#242a33"
-ACCENT_BORDER = "#3d4754"
+TEXT = "#f2f5fa"
+TEXT_MUTED = "#8e99ab"
+ACCENT = "#7c9cff"
+ACCENT_HOVER = "#a5baff"
+ACCENT_SOFT = "#1d2740"
+ACCENT_BORDER = "#405584"
 
-SUCCESS = "#8aa994"
-WARNING = "#bea77d"
-ERROR = "#c18484"
+SUCCESS = "#6ee7b7"
+WARNING = "#fbbf24"
+ERROR = "#fb7185"
 
 
 class NovaProxyStyle(QProxyStyle):
@@ -74,12 +67,12 @@ def create_palette() -> QPalette:
     palette.setColor(roles.Light, QColor(BG_HOVER))
     palette.setColor(roles.Mid, QColor(BORDER))
     palette.setColor(roles.Dark, QColor(BG_MAIN))
-    palette.setColor(roles.Shadow, QColor("#080a0d"))
+    palette.setColor(roles.Shadow, QColor("#05070a"))
     return palette
 
 
 APPLICATION_STYLESHEET = f"""
-QMainWindow {{
+QMainWindow, QDialog, QStackedWidget {{
     background: {BG_MAIN};
     color: {TEXT};
 }}
@@ -92,8 +85,8 @@ QPushButton, QToolButton {{
     color: {TEXT};
     background: {BG_RAISED};
     border: 1px solid {BORDER};
-    border-radius: 7px;
-    padding: 6px 10px;
+    border-radius: 9px;
+    padding: 7px 11px;
 }}
 QPushButton:hover, QToolButton:hover {{
     background: {BG_HOVER};
@@ -103,16 +96,16 @@ QPushButton:pressed, QToolButton:pressed {{
     background: {BG_INPUT};
 }}
 QPushButton:disabled, QToolButton:disabled {{
-    color: #68717e;
+    color: #657085;
     background: {BG_PANEL};
-    border-color: #252b34;
+    border-color: #252e3b;
 }}
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {{
     color: {TEXT};
     background: {BG_RAISED};
     border: 1px solid {BORDER};
-    border-radius: 7px;
-    padding: 7px 9px;
+    border-radius: 10px;
+    padding: 8px 10px;
     selection-background-color: {ACCENT_SOFT};
     selection-color: {TEXT};
 }}
@@ -128,34 +121,36 @@ QListWidget, QTreeWidget, QTableWidget {{
     color: {TEXT};
     background: {BG_PANEL};
     border: 1px solid {BORDER};
-    border-radius: 7px;
+    border-radius: 10px;
     outline: none;
 }}
 QListWidget::item, QTreeWidget::item, QTableWidget::item {{
-    padding: 6px 8px;
-    border-radius: 5px;
+    padding: 7px 9px;
+    border-radius: 8px;
 }}
 QListWidget::item:hover, QTreeWidget::item:hover {{
     background: {BG_HOVER};
 }}
-QListWidget::item:selected, QTreeWidget::item:selected {{
+QListWidget::item:selected, QTreeWidget::item:selected, QTableWidget::item:selected {{
     color: {TEXT};
-    background: {BG_SELECTED};
+    background: {ACCENT_SOFT};
     border: 1px solid {ACCENT_BORDER};
 }}
 QTabWidget::pane {{
     border: 1px solid {BORDER};
     background: {BG_PANEL};
+    border-radius: 10px;
 }}
 QTabBar::tab {{
     color: {TEXT_MUTED};
     background: transparent;
     border: 1px solid transparent;
-    padding: 8px 13px;
+    padding: 9px 14px;
+    border-radius: 8px;
 }}
 QTabBar::tab:selected {{
     color: {TEXT};
-    background: {BG_PANEL};
+    background: {BG_RAISED};
     border-color: {BORDER};
 }}
 QTabBar::tab:hover:!selected {{
@@ -169,11 +164,11 @@ QScrollBar:vertical {{
 }}
 QScrollBar::handle:vertical {{
     min-height: 34px;
-    background: #39414d;
-    border-radius: 4px;
+    background: #354154;
+    border-radius: 5px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #4a5361;
+    background: #465670;
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0;
@@ -186,8 +181,11 @@ QScrollBar:horizontal {{
 }}
 QScrollBar::handle:horizontal {{
     min-width: 34px;
-    background: #39414d;
-    border-radius: 4px;
+    background: #354154;
+    border-radius: 5px;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background: #465670;
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     width: 0;
@@ -200,18 +198,19 @@ QToolTip {{
     color: {TEXT};
     background: {BG_RAISED};
     border: 1px solid {BORDER};
-    padding: 6px 8px;
+    padding: 7px 9px;
+    border-radius: 7px;
 }}
 QMenu {{
     color: {TEXT};
     background: {BG_PANEL};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    padding: 5px;
+    border-radius: 11px;
+    padding: 6px;
 }}
 QMenu::item {{
-    padding: 8px 24px 8px 12px;
-    border-radius: 5px;
+    padding: 9px 26px 9px 13px;
+    border-radius: 7px;
 }}
 QMenu::item:selected {{
     color: {TEXT};
@@ -220,7 +219,7 @@ QMenu::item:selected {{
 QMenu::separator {{
     height: 1px;
     background: {BORDER};
-    margin: 5px 7px;
+    margin: 6px 8px;
 }}
 """
 
