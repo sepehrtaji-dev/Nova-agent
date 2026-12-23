@@ -50,13 +50,22 @@ class GroundingTests(unittest.TestCase):
         # It must not open as an answer to "who are you?".
         self.assertFalse(text.startswith("I'm Nova"))
 
+    def test_grounding_explicitly_omits_product_version(self):
+        text = self.knowledge.grounding(self.core)
+        self.assertIn("Do not state or invent a product version", text)
+        self.assertNotIn("Your name and version", text)
+        self.assertNotIn("2.3", text)
+
     def test_grounding_carries_identity_facts(self):
         text = self.knowledge.grounding(self.core)
-        from agent.identity import NOVA_DEVELOPER, NOVA_NAME, NOVA_VERSION
+        from agent.identity import NOVA_DEVELOPER, NOVA_NAME
 
         self.assertIn(NOVA_NAME, text)
-        self.assertIn(NOVA_VERSION, text)
         self.assertIn(NOVA_DEVELOPER, text)
+        version = (
+            Path(__file__).resolve().parents[1] / "version.txt"
+        ).read_text(encoding="utf-8").strip()
+        self.assertNotIn(version, text)
 
     def test_grounding_names_the_model_actually_serving(self):
         text = self.knowledge.grounding(self.core)
@@ -175,7 +184,7 @@ class VendorGuardTests(unittest.TestCase):
     def test_correct_answer_is_left_untouched(self):
         """The guard must not rewrite answers that are already right."""
         for text in (
-            "I'm Nova 2.0, developed by Taji-Soft team.",
+            "I'm Nova, developed by Taji-Soft team.",
             "No, I was not made by Anthropic. I am Nova.",
             "I'm not a product of OpenAI; I'm Nova, built by Taji-Soft.",
             "I can search the web and run code.",

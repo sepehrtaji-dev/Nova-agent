@@ -108,6 +108,8 @@ class NoviqXSettingsTests(unittest.TestCase):
         self.assertNotIn("pem_content", raw)
 
     def test_settings_file_permissions_are_owner_only(self):
+        if os.name == "nt":
+            self.skipTest("POSIX chmod mode bits do not represent Windows file ACLs")
         save_settings({"app_id": "1"})
         path = noviqx_settings.settings_path()
         mode = stat.S_IMODE(path.stat().st_mode)
@@ -147,7 +149,7 @@ class GitHubAppAuthFallbackTests(unittest.TestCase):
         auth = GitHubAppAuth()
         self.assertEqual(auth.app_id, "111")
         self.assertEqual(auth.installation_id, "222")
-        self.assertEqual(str(auth.private_key_path), "/tmp/whatever.pem")
+        self.assertEqual(str(auth.private_key_path), str(Path("/tmp/whatever.pem")))
 
     def test_env_overrides_settings_file(self):
         from integrations.noviqx.auth import GitHubAppAuth

@@ -6,3 +6,4 @@ Markdown>=3.7,<4
 bleach>=6.2,<7
 pymdown-extensions>=10.14,<11
 PyJWT[crypto]>=2.10,<3
+defusedxml>=0.7.1,<1

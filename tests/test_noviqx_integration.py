@@ -63,10 +63,47 @@ class TestNoviqXAuth(unittest.TestCase):
         self.assertEqual(claims["exp"], self.now + 480)
 
     def test_missing_configuration_fails_clearly(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "integrations.noviqx.settings.load_settings", return_value={},
+        ):
             auth = GitHubAppAuth()
-        with self.assertRaises(NoviqXConfigurationError):
-            auth.create_app_jwt()
+            with self.assertRaises(NoviqXConfigurationError):
+                auth.create_app_jwt()
+
+    def test_settings_saved_after_client_creation_are_loaded_without_restart(self):
+        expiry = datetime.fromtimestamp(
+            self.now + 3600, tz=timezone.utc
+        ).isoformat().replace("+00:00", "Z")
+        calls = []
+
+        def opener(request, timeout):
+            calls.append(request)
+            return _Response({"token": "wizard-configured-token", "expires_at": expiry})
+
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "integrations.noviqx.settings.load_settings", return_value={},
+        ):
+            auth = GitHubAppAuth(opener=opener, clock=lambda: self.now)
+        self.assertIsNone(auth.private_key_path)
+
+        stored = {
+            "app_id": "5667949",
+            "installation_id": "179860235",
+            "private_key_path": str(self.key_path),
+        }
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "integrations.noviqx.settings.load_settings", return_value=stored,
+        ):
+            token = auth.get_installation_token()
+
+        self.assertEqual(token, "wizard-configured-token")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].full_url.endswith("/app/installations/179860235/access_tokens"))
+        claims = jwt.decode(
+            calls[0].headers["Authorization"].removeprefix("Bearer "),
+            options={"verify_signature": False},
+        )
+        self.assertEqual(claims["iss"], "5667949")
 
     def test_installation_token_is_cached_until_near_expiry(self):
         expiry = datetime.fromtimestamp(
@@ -93,6 +130,81 @@ class TestNoviqXAuth(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.get_repository("../bad")
 
+
+    def test_get_me_uses_app_jwt_and_returns_installation_account(self):
+        calls = []
+
+        class FakeAuth:
+            api_root = "https://api.github.com"
+            installation_id = "179860235"
+
+            def create_app_jwt(self):
+                return "short-lived-app-jwt"
+
+            def get_installation_token(self):
+                raise AssertionError("App installation metadata must use an App JWT")
+
+        payload = {
+            "id": 179860235,
+            "app_id": 5667949,
+            "app_slug": "noviqx",
+            "target_type": "User",
+            "repository_selection": "selected",
+            "account": {
+                "id": 313437808,
+                "login": "sepehrtaji-dev",
+                "type": "User",
+                "html_url": "https://github.com/sepehrtaji-dev",
+                "avatar_url": "https://avatars.githubusercontent.com/u/1",
+            },
+            "permissions": {"contents": "write", "metadata": "read"},
+            "events": ["push"],
+            "suspended_at": None,
+        }
+
+        def opener(request, timeout):
+            calls.append(request)
+            return _Response(payload)
+
+        client = NoviqXGitHub(auth=FakeAuth(), opener=opener)
+        result = client.get_me()
+
+        self.assertEqual(calls[0].method, "GET")
+        self.assertTrue(calls[0].full_url.endswith("/app/installations/179860235"))
+        self.assertEqual(calls[0].headers["Authorization"], "Bearer short-lived-app-jwt")
+        self.assertEqual(result["identity_type"], "github_app_installation")
+        self.assertEqual(result["app"]["bot_login"], "noviqx[bot]")
+        self.assertEqual(result["installation"]["account"]["id"], 313437808)
+        self.assertEqual(result["installation"]["account"]["login"], "sepehrtaji-dev")
+        self.assertEqual(result["installation"]["permissions"]["contents"], "write")
+
+    def test_list_issues_continues_paging_after_a_pull_request_only_page(self):
+        class FakeAuth:
+            api_root = "https://api.github.com"
+
+            def get_installation_token(self):
+                return "test-token"
+
+        calls = []
+
+        def opener(request, timeout):
+            calls.append(request)
+            if "page=1" in request.full_url:
+                return _Response([
+                    {"number": number, "title": "PR", "pull_request": {"url": "pr"}}
+                    for number in range(1, 51)
+                ])
+            return _Response([
+                {"number": 51, "title": "Actual issue"},
+                {"number": 52, "title": "Another actual issue"},
+            ])
+
+        client = NoviqXGitHub(auth=FakeAuth(), opener=opener)
+        result = client.list_issues("owner/repo", limit=2)
+        self.assertEqual([item["number"] for item in result], [51, 52])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("per_page=50", calls[0].full_url)
+        self.assertIn("page=2", calls[1].full_url)
 
     def test_get_file_decodes_contents_and_returns_blob_sha(self):
         payload = {

@@ -16,7 +16,6 @@ from agent.identity import (
     NOVA_DEVELOPER,
     NOVA_NAME,
     NOVA_REPOSITORY,
-    NOVA_VERSION,
     NOVIQX_GITHUB_BOT_LOGIN,
     identity_lines,
     identity_sentence,
@@ -38,12 +37,30 @@ class SelfKnowledge:
         registry = getattr(getattr(core, "tools", None), "tools", {}) or {}
         tool_names = sorted(
             name for name in registry
-            if isinstance(name, str) and name.startswith("noviqx_github_")
+            if isinstance(name, str) and (name.startswith("noviqx_github_") or name == "get_me")
         )
         access = getattr(core, "access", {}) or {}
-        key_path = os.getenv("NOVIQX_PRIVATE_KEY_PATH", "").strip()
-        app_id = os.getenv("NOVIQX_APP_ID", "").strip()
-        installation_id = os.getenv("NOVIQX_INSTALLATION_ID", "").strip()
+        # The desktop setup wizard persists configuration in noviqx.json;
+        # reading environment variables only made a correctly configured
+        # wizard installation appear unavailable to the model.
+        try:
+            from integrations.noviqx.settings import load_settings
+            stored = load_settings()
+        except Exception:
+            stored = {}
+
+        key_path = (
+            os.getenv("NOVIQX_PRIVATE_KEY_PATH", "").strip()
+            or str(stored.get("private_key_path", "") or "").strip()
+        )
+        app_id = (
+            os.getenv("NOVIQX_APP_ID", "").strip()
+            or str(stored.get("app_id", "") or "").strip()
+        )
+        installation_id = (
+            os.getenv("NOVIQX_INSTALLATION_ID", "").strip()
+            or str(stored.get("installation_id", "") or "").strip()
+        )
         try:
             key_exists = bool(key_path and Path(key_path).expanduser().is_file())
         except OSError:
@@ -99,7 +116,6 @@ class SelfKnowledge:
 
         return {
             "identity": NOVA_NAME,
-            "version": NOVA_VERSION,
             "developer": NOVA_DEVELOPER,
             "repository": NOVA_REPOSITORY,
             "capabilities": list(NOVA_CAPABILITIES),
@@ -322,7 +338,7 @@ class SelfKnowledge:
             "FACTS ABOUT YOU (authoritative: these override anything you believe "
             "from training, and you must answer self-description questions from "
             "them):",
-            f"- Your name and version: {state['identity']} {state['version']}",
+            f"- Your name: {state['identity']}. Do not state or invent a product version.",
             f"- You are developed by: {state['developer']}",
             f"- Your source code: {state['repository']}",
             f"- The model producing your words right now: {details['model']}",
@@ -440,17 +456,15 @@ class SelfKnowledge:
 
         developer = NOVA_DEVELOPER
         name = NOVA_NAME
-        version = NOVA_VERSION
         if core is not None:
             try:
                 state = self.snapshot(core)
                 developer = state["developer"]
                 name = state["identity"]
-                version = state["version"]
             except Exception:
                 pass
         return (
-            f"To correct myself: I'm {name} {version}, developed by {developer}, "
+            f"To correct myself: I'm {name}, developed by {developer}, "
             f"not by {vendor.title()}. The model weights I run on were trained "
             "elsewhere, but the agent you are talking to is Nova."
         )
@@ -463,7 +477,7 @@ class SelfKnowledge:
         lines = ["Identity:"]
         lines.extend(f"- {line}" for line in identity_lines())
         lines.extend([
-            f"Name and version: {state['identity']} {state['version']}",
+            f"Name: {state['identity']}.",
             f"Backend: {state.get('backend_description', state['model_provider'])}.",
             f"Model serving this session: {details['model']} "
             f"({details['location']}).",

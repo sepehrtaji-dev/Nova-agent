@@ -75,6 +75,26 @@ class ChatStore:
                 "CREATE INDEX IF NOT EXISTS idx_messages_chat_id_id "
                 "ON messages(chat_id, id)"
             )
+            # Preserve the complete model conversation separately from the
+            # human-readable transcript. This includes tool calls/results and
+            # provider metadata required to continue the same chat faithfully.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS conversation_context (
+                    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            # Execution state belongs to a chat, not the shared NovaCore.
+            # Persist it separately from the model transcript so task status
+            # and checklist progress survive chat switches and restarts.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS chat_execution_state (
+                    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
     @staticmethod
     def _now():
@@ -145,26 +165,100 @@ class ChatStore:
                 (str(chat_id), role, content, context,
                  json.dumps(attachment_list, ensure_ascii=False), now),
             )
-            if role == "user":
-                title_row = db.execute(
-                    "SELECT title FROM chats WHERE id=?", (str(chat_id),)
-                ).fetchone()
-                if title_row and title_row["title"] == "New chat":
-                    title = " ".join(content.split())[:52] or "New chat"
-                    db.execute(
-                        "UPDATE chats SET title=?, updated_at=? WHERE id=?",
-                        (title, now, str(chat_id)),
-                    )
-                else:
-                    db.execute(
-                        "UPDATE chats SET updated_at=? WHERE id=?",
-                        (now, str(chat_id)),
-                    )
-            else:
-                db.execute(
-                    "UPDATE chats SET updated_at=? WHERE id=?",
-                    (now, str(chat_id)),
-                )
+            db.execute(
+                "UPDATE chats SET updated_at=? WHERE id=?",
+                (now, str(chat_id)),
+            )
+
+    def save_conversation_context(self, chat_id, messages):
+        """Persist the full bounded model context for one isolated chat."""
+        if not isinstance(messages, list):
+            raise TypeError("Conversation context must be a list.")
+        payload = json.dumps(messages, ensure_ascii=False, default=str)
+        now = self._now()
+        with self._db() as db:
+            exists = db.execute(
+                "SELECT 1 FROM chats WHERE id=?", (str(chat_id),)
+            ).fetchone()
+            if not exists:
+                raise KeyError(f"Unknown chat: {chat_id}")
+            db.execute(
+                "INSERT INTO conversation_context(chat_id, payload, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET "
+                "payload=excluded.payload, updated_at=excluded.updated_at",
+                (str(chat_id), payload, now),
+            )
+            db.execute(
+                "UPDATE chats SET updated_at=? WHERE id=?",
+                (now, str(chat_id)),
+            )
+
+    def get_conversation_context(self, chat_id):
+        """Return full provider-compatible context, or [] for legacy chats."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT payload FROM conversation_context WHERE chat_id=?",
+                (str(chat_id),),
+            ).fetchone()
+        if row is None:
+            return []
+        try:
+            value = json.loads(row["payload"])
+        except (TypeError, json.JSONDecodeError):
+            return []
+        return value if isinstance(value, list) else []
+
+    def save_execution_state(self, chat_id, state):
+        """Persist the bounded task/plan state for one isolated chat."""
+        if not isinstance(state, dict):
+            raise TypeError("Execution state must be a mapping.")
+        payload = json.dumps(state, ensure_ascii=False, default=str)
+        if len(payload) > 128_000:
+            raise ValueError("Execution state exceeds the 128 KB storage limit.")
+        now = self._now()
+        with self._db() as db:
+            exists = db.execute(
+                "SELECT 1 FROM chats WHERE id=?", (str(chat_id),)
+            ).fetchone()
+            if not exists:
+                raise KeyError(f"Unknown chat: {chat_id}")
+            db.execute(
+                "INSERT INTO chat_execution_state(chat_id, payload, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET "
+                "payload=excluded.payload, updated_at=excluded.updated_at",
+                (str(chat_id), payload, now),
+            )
+            db.execute(
+                "UPDATE chats SET updated_at=? WHERE id=?",
+                (now, str(chat_id)),
+            )
+
+    def get_execution_state(self, chat_id):
+        """Return persisted execution state, or an empty mapping for old chats."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT payload FROM chat_execution_state WHERE chat_id=?",
+                (str(chat_id),),
+            ).fetchone()
+        if row is None:
+            return {}
+        try:
+            value = json.loads(row["payload"])
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def set_chat_title(self, chat_id, title):
+        """Persist a concise title selected by the conversation's model."""
+        value = " ".join(str(title or "").split())[:64]
+        if not value:
+            return False
+        with self._db() as db:
+            cursor = db.execute(
+                "UPDATE chats SET title=?, updated_at=? WHERE id=?",
+                (value, self._now(), str(chat_id)),
+            )
+            return cursor.rowcount > 0
 
     def delete_chat(self, chat_id):
         with self._db() as db:

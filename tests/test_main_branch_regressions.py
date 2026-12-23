@@ -55,6 +55,19 @@ class AtomicFilesystemWriteTests(unittest.TestCase):
         with open(os.path.join(self.temp_dir.name, "note.txt"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "new contents")
 
+    def test_write_file_reports_update_when_overwriting(self):
+        path = os.path.join(self.temp_dir.name, "note.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("original contents")
+
+        result = self.tool.write_file({
+            "path": "note.txt",
+            "location": "projects",
+            "content": "replacement contents",
+        })
+        self.assertIn("FILE_UPDATED", result)
+        self.assertNotIn("FILE_CREATED", result)
+
     def test_failed_edit_replace_preserves_existing_file(self):
         path = os.path.join(self.temp_dir.name, "note.txt")
         with open(path, "w", encoding="utf-8") as handle:

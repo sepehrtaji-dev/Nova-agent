@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 from agent.core import NovaCore
@@ -208,6 +209,37 @@ class FakeVerifier:
 
 
 class CoreTests(unittest.TestCase):
+    def test_remote_brain_without_context_metadata_uses_hosted_default(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = SimpleNamespace(brain=object())
+        with mock.patch("agent.core.backend_kind", return_value="remote"):
+            self.assertEqual(core._effective_context_window_tokens(), 60000)
+
+    def test_local_brain_without_context_metadata_uses_nova_num_ctx(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = SimpleNamespace(brain=object())
+        with mock.patch("agent.core.backend_kind", return_value="local"):
+            with mock.patch.dict("os.environ", {"NOVA_NUM_CTX": "24576"}):
+                self.assertEqual(core._effective_context_window_tokens(), 24576)
+
+    def test_reported_context_window_takes_precedence_for_remote_brain(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = SimpleNamespace(
+            context_window_tokens=128000,
+            brain=object(),
+        )
+        with mock.patch("agent.core.backend_kind", return_value="remote"):
+            self.assertEqual(core._effective_context_window_tokens(), 128000)
+
     def test_tool_was_used_matches_execution_ledger_tuple(self):
         used_tools = {
             ("read_file", '{"path": "index.html"}', 0),
@@ -253,6 +285,19 @@ class CoreTests(unittest.TestCase):
         self.assertIn("speak naturally", prompt)
         self.assertIn("respond directly", prompt)
         self.assertIn("match the user's language", prompt)
+        self.assertIn("confident, composed, matter-of-fact voice by default", prompt)
+        self.assertIn("including in casual conversation", prompt)
+        self.assertIn("mention uncertainty only when it is real and specific", prompt)
+
+    def test_native_tool_prompt_distinguishes_exploration_from_explicit_actions(self):
+        prompt = NovaCore._conversation_personality_prompt().lower()
+        self.assertIn("tool selection", prompt)
+        # The execution policy is assembled in the native tool path; verify its
+        # canonical wording remains covered by a small, isolated source check.
+        source = Path("agent/core.py").read_text(encoding="utf-8").lower()
+        self.assertIn("for ambiguity that changes the result", source)
+        self.assertIn("a mood, interest, idea, hypothetical, or vague wish is not", source)
+        self.assertIn("create calculator.py", source)
 
     def test_conversation_personality_preserves_truthfulness_and_agent_controls(self):
         prompt = NovaCore._conversation_personality_prompt().lower()
@@ -968,6 +1013,24 @@ class CoreTests(unittest.TestCase):
         core._build_final_prompt = lambda **kwargs: "FINAL_ANSWER_PROMPT"
         return core
 
+    def test_vague_build_wish_is_routed_to_conversation_without_tools(self):
+        brain = FakeBrain()
+        brain.supports_tool_calls = True
+        core = self._make_conversation_core(brain)
+        core._is_task_closure_message = lambda _message: False
+        core._publish_context_usage = lambda: True
+        core._ask_conversationally = Mock(return_value="What kind of project sounds fun?")
+        core._ask_with_native_tool_calls = Mock(
+            side_effect=AssertionError("vague intent must not enter the tool loop")
+        )
+
+        response = core.ask("ok, i am bored and i want to build something small")
+
+        self.assertEqual(response, "What kind of project sounds fun?")
+        core._ask_conversationally.assert_called_once()
+        core._ask_with_native_tool_calls.assert_not_called()
+        self.assertIsNone(core.execution_state.get("last_run_state"))
+
     def test_malformed_json_like_memory_output_is_detected(self):
         self.assertTrue(
             NovaCore._is_unrequested_json_response(
@@ -1443,6 +1506,170 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([step["status"] for step in final_plan["steps"]],
                          ["completed", "superseded", "completed"])
         self.assertEqual(len(core.execution_state["verified_tools"]), 2)
+
+    def test_stream_typeerror_after_partial_output_does_not_retry_request(self):
+        class PartialThenTypeErrorBrain:
+            effort = "medium"
+
+            def __init__(self):
+                self.calls = 0
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, **kwargs):
+                self.calls += 1
+                on_answer("partial answer")
+                raise TypeError("unexpected keyword argument 'think'")
+
+        brain = PartialThenTypeErrorBrain()
+        core = NovaCore.__new__(NovaCore)
+        core.brain = brain
+        core.thinking_enabled = True
+        events = []
+        core.status_callback = events.append
+        core._check_cancelled = lambda: None
+
+        with self.assertRaisesRegex(TypeError, "unexpected keyword argument"):
+            core._generate_with_native_thinking("test prompt", "system")
+
+        self.assertEqual(brain.calls, 1)
+        self.assertEqual(
+            [event for event in events if event.startswith("MODEL_ANSWER_DELTA:")],
+            ["MODEL_ANSWER_DELTA:partial answer"],
+        )
+        self.assertEqual(events.count("MODEL_THOUGHT_END"), 0)
+
+    def test_stream_filters_unsupported_keywords_before_request(self):
+        class LegacyBrain:
+            effort = "medium"
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, system_prompt=None):
+                on_answer("single answer")
+                return "single answer"
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = LegacyBrain()
+        core.thinking_enabled = True
+        events = []
+        core.status_callback = events.append
+        core._check_cancelled = lambda: None
+
+        result = core._generate_with_native_thinking("test prompt", "system")
+
+        self.assertEqual(result, "single answer")
+        self.assertEqual(
+            [event for event in events if event.startswith("MODEL_ANSWER_DELTA:")],
+            ["MODEL_ANSWER_DELTA:single answer"],
+        )
+
+    def test_cancelled_native_run_persists_terminal_state(self):
+        from types import SimpleNamespace
+
+        core = NovaCore.__new__(NovaCore)
+        core.execution_state = {
+            "last_run_state": {
+                "goal": "old goal",
+                "status": "running",
+                "completed": False,
+            }
+        }
+        events = []
+        core.status_callback = events.append
+        loop = SimpleNamespace(last_run_state={
+            "goal": "tool goal",
+            "status": "running",
+            "completed": False,
+            "unfinished_steps": ["write the file"],
+        })
+
+        core._record_cancelled_run("current user goal", loop=loop)
+
+        expected = {
+            "goal": "current user goal",
+            "status": "cancelled",
+            "completed": False,
+            "cancelled": True,
+            "unfinished_steps": ["write the file"],
+        }
+        self.assertEqual(core.execution_state["last_run_state"], expected)
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0].startswith("TASK_RUN_STATE:"))
+        import json
+        self.assertEqual(json.loads(events[0].split(":", 1)[1]), expected)
+
+    def test_cancelled_native_run_is_recorded_without_loop_state(self):
+        core = NovaCore.__new__(NovaCore)
+        core.execution_state = {"last_run_state": {"status": "running"}}
+        events = []
+        core.status_callback = events.append
+
+        core._record_cancelled_run("cancel before first loop result")
+
+        self.assertEqual(
+            core.execution_state["last_run_state"],
+            {
+                "goal": "cancel before first loop result",
+                "status": "cancelled",
+                "completed": False,
+                "cancelled": True,
+            },
+        )
+        self.assertEqual(len(events), 1)
+
+    def test_model_thought_end_is_emitted_when_stream_raises(self):
+        class ThinkingBrain:
+            effort = "medium"
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, **kwargs):
+                kwargs["on_thought_delta"]("working through the answer")
+                raise RuntimeError("provider disconnected")
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = ThinkingBrain()
+        core.thinking_enabled = True
+        events = []
+        core.status_callback = events.append
+        core._check_cancelled = lambda: None
+
+        with self.assertRaisesRegex(RuntimeError, "provider disconnected"):
+            core._generate_with_native_thinking("test prompt", "system")
+
+        self.assertIn("MODEL_THOUGHT_START", events)
+        self.assertEqual(events.count("MODEL_THOUGHT_END"), 1)
+
+    def test_model_thought_end_is_emitted_when_stream_is_cancelled(self):
+        from agent.cancellation import GenerationCancelled
+
+        class ThinkingBrain:
+            effort = "medium"
+
+            def supports_thinking(self):
+                return True
+
+            def generate_stream(self, prompt, on_answer, **kwargs):
+                kwargs["on_thought_delta"]("working")
+                raise GenerationCancelled("stopped")
+
+        core = NovaCore.__new__(NovaCore)
+        core.brain = ThinkingBrain()
+        core.thinking_enabled = True
+        events = []
+        core.status_callback = events.append
+        core._check_cancelled = lambda: None
+
+        with self.assertRaises(GenerationCancelled):
+            core._generate_with_native_thinking("test prompt", "system")
+
+        self.assertIn("MODEL_THOUGHT_START", events)
+        self.assertEqual(events.count("MODEL_THOUGHT_END"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

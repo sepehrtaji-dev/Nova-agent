@@ -20,6 +20,7 @@ Nova is an **agent application**, not a newly trained foundation model. You choo
 ## Contents
 
 - [What Nova can do](#what-nova-can-do)
+- [Agents](#agents)
 - [Architecture](#architecture)
 - [Native tool loop](docs/native-tool-loop.md)
 - [Model providers](#model-providers)
@@ -42,6 +43,22 @@ Nova is an **agent application**, not a newly trained foundation model. You choo
 - [Roadmap](#roadmap)
 - [Changelog](CHANGELOG.md)
 - [License](#license)
+
+## Agents
+
+AI assistants were used during Nova's development to accelerate implementation and help move the project forward efficiently. They supported engineering work such as exploring the codebase, discussing architecture, investigating bugs, implementing and refining changes, and reviewing possible solutions.
+
+The models used during development were:
+
+| AI model | Contribution |
+|---|---|
+| **ChatGPT 6 Astra** | Architecture discussions, technical problem-solving, implementation planning, and debugging support. |
+| **Claude Sonnet 5.5** | Codebase analysis, implementation and refactoring assistance, and reviewing code-level changes. |
+| **GLM 5.3** | Additional technical analysis, alternative solution proposals, and debugging assistance. |
+
+Using multiple models provided different perspectives and helped accelerate development. Model output was treated as engineering assistance: changes still required human direction, code review, and testing.
+
+These models were development tools, not models bundled with Nova or required to run it. Nova's runtime model is selected separately through its supported local or remote providers.
 
 ## What Nova can do
 
@@ -361,6 +378,10 @@ Optional dependencies in **requirements-optional.txt** include PySide6, desktop 
 **requirements-noviqx.txt** installs the MCP SDK (`mcp`) needed only for the standalone NoviqX MCP server.
 
 ## Quick start
+
+**No developer tools installed?** Download the latest Windows binary (Nova.exe) from [GitHub Releases](https://github.com/sepehrtaji-dev/Nova-agent/releases/latest) — no Python or Git required. Verify its SHA256 hash as described in [Downloads & SmartScreen](#downloads--smartscreen), then run it.
+
+To build from source instead:
 
 ### 1. Clone the repository
 
